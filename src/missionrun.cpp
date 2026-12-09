@@ -201,6 +201,7 @@ void start(const std::string& id, const std::string& name, const std::string& pl
             if (g_dropBlip) engine::blips::setIcon(g_dropBlip, util::joaat("blip_objective"));
         }
         spawnEnemies(2, false);
+        if (!isNone(vehicle)) spawnGetaway(vehicle, at);  // the mission's own car, waiting at the spot
         util::notify("%s: get to the drop, %s on the clock", name.c_str(), clockText(g_run.ends - now).c_str());
         break;
     case Kind::Hit:
@@ -297,8 +298,8 @@ void draw() {
         break;
     case Kind::Delivery: {
         const float d = game::dist(game::coords(game::mover()), g_drop);
-        objective = util::fmt("Reach the drop  %s  %s", d < 1000.f ? util::fmt("%.0f m", d).c_str() : util::fmt("%.1f km", d / 1000.f).c_str(),
-                              clockText(std::max(0.0, g_run.ends - util::now())).c_str());
+        const std::string away = d < 1000.f ? util::fmt("%.0f m", d) : util::fmt("%.1f km", d / 1000.f);
+        objective = util::fmt("Reach the drop  %s  %s", away.c_str(), clockText(std::max(0.0, g_run.ends - util::now())).c_str());
         break;
     }
     default:
