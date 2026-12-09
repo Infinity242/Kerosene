@@ -314,12 +314,16 @@ void plan(int i, bool undo) {
             hub.text = "hub node on";
             g_queue.push_back(hub);
         }
-        // Last, and unconditional: these are what hold a finished mission shut. The re-queue in the clear is what puts
-        // the mission back in the story flow, so it has to see the content and nodes already in place (hence last).
-        // Bit 7 is cleared first: a finished mission is marked completed, and clearing that is the step that re-queues
-        // it. Bit 10 follows in case the mission was hidden rather than completed.
+        // Last, unconditional, and in this order: hidden first, completed second.
+        //
+        // The clear is what RE-QUEUES the node in the story flow, so whatever is still set when the last clear runs is
+        // the state the mission is re-queued in. Clearing completed first and hidden second re-queued it while it was
+        // still hidden, and the mission then started but its own route following never came up (it failed the player for
+        // going the wrong way on a route it had not given). Hidden is cleared first so the re-queue, which is the
+        // completed clear, sees a mission that is neither completed nor hidden.
+        if (hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
         pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
-        pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
+        if (!hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
     } else {
         // Restore puts a finished mission back the way a finished mission is: completed and hidden, its node off and its
         // content out. Symmetric with the replay above, so nothing a replay cleared is left cleared.
@@ -654,6 +658,14 @@ void tick(double now) {
         teleport::Request r;
         r.to = from;
         r.mode = teleport::Mode::Ground;
+        // Face the marker on arrival, so walking in is a straight line and the gameplay camera is already pointing
+        // where the player is going. GTA's heading is atan2(-dx, dy) from where you stand (peds.cpp faces a ped at
+        // the player with heading(me) + pi), so this points at the marker from the approach point.
+        const float dx = g_runStart.x - from.x, dy = g_runStart.y - from.y;
+        if (dx != 0.f || dy != 0.f) {
+            r.heading = true;
+            r.headingRad = std::atan2(-dx, dy);
+        }
         r.label = title + " mission marker";
         if (teleport::go(r)) {
             g_jumpDone = true;
