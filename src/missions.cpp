@@ -54,9 +54,8 @@ std::vector<Mission> g_ms;
 std::vector<std::string> g_titles;                  // one entry per title, in table order
 std::map<std::string, std::vector<int>> g_byTitle;  // title -> its variants, in table order
 
-int g_root = -1, g_list = -1, g_mission = -1, g_titlesMenu = -1;
+int g_root = -1, g_mission = -1, g_titlesMenu = -1;
 int g_sel = -1;   // the mission page open
-int g_blip = 0, g_blipFor = -1;
 std::string g_lastKey, g_lastResult;  // the last run, kept so the page can show it
 
 storystate::Natives g_n;
@@ -138,21 +137,6 @@ bool readFlag(uint32_t key, uint32_t bit, bool* set) {
 
 bool setFlag(uint32_t key, uint32_t bit, bool on) {
     return on ? (g_n.flagSet && call2(g_n.flagSet, key, bit), true) : (g_n.flagClear && call2(g_n.flagClear, key, bit), true);
-}
-
-// ---- the marker ---------------------------------------------------------------------------------
-void dropBlip() {
-    if (g_blip) engine::blips::remove(g_blip);
-    g_blip = 0;
-    g_blipFor = -1;
-}
-
-// The mission's marker goes on the game's own map, at the position its location state carries: after a successful
-// replay that is where the game put it, so this reads the answer rather than the file.
-void markMarker(int i) {
-    dropBlip();
-    if (i < 0 || i >= int(g_ms.size())) return;
-    g_blipFor = i;
 }
 
 // ---- the list ----------------------------------------------------------------------------------
@@ -366,7 +350,6 @@ void stepOnce() {
 int buildMenu() {
     g_root = ui::create("Mission Selector", "missions");
     g_titlesMenu = ui::create("Story Missions", "missions");
-    g_list = ui::create("Mission", "missions");
     g_mission = ui::create("Mission", "missions");
 
     ui::get(g_titlesMenu).rebuild = [](ui::Menu& m) {
@@ -455,6 +438,17 @@ void tick(double now) {
     if (g_running && now >= g_nextStep) stepOnce();
 }
 
-void draw() {}
+// The HUD only speaks while a replay is running: the mission's marker is the game's own, so there is nothing to draw
+// once it is back.
+void draw() {
+    if (!g_running || ui::hidden()) return;
+    const std::string line = g_runTitle + "   " + g_runWhy + util::fmt("   %d of %zu steps", g_changed, g_changed + int(g_queue.size()));
+    const float size = 0.0165f;
+    const float w = std::min(0.66f, float(util::utf8Len(line)) * size * 0.56f / ui::winAspect() + ui::PX(26));
+    const float x = 0.5f - w * 0.5f, y = 0.020f, h = ui::PY(30);
+    ui::rect(x, y, w, h, 0x0A0713E0u);
+    ui::rect(x, y, ui::PX(3), h, ui::accent());
+    ui::text(line, x + ui::PX(12), y + h * 0.5f, size, 0xFFFFFFFFu, 0);
+}
 
 }  // namespace missions
