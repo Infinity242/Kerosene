@@ -216,6 +216,19 @@ namespace world     { int buildWorld(); int buildTime(); int buildMission(); voi
 // The natives are the only part that is per-build: they are called by id, and the ids are in builds/. Until a build's
 // ids are checked, the page says which ones are missing and does nothing. Nothing else in the path is an address: the
 // story keys and content ids are content hashes, and the checks read the story state back through the same natives.
+namespace rworld {
+// Rest of World: the maps the game only mounts while a story moment needs them (the packs the layout manifest calls
+// story000_restofworld and core_restofworld). A "world state" is the engine's name for one, so mounting it is a
+// request through the game's own SCRIPT::_WORLD_STATE_* natives, not an address.
+void load();
+int buildMenu();
+void tick(double now);           // UI fiber: the poll that waits for a requested state to become active
+void test(uint32_t hash);        // ask the game whether it has this state (read-only)
+void testAll();
+bool request(uint32_t hash);     // mount it
+void release(uint32_t hash);     // let it go again
+bool supported(std::string* why);
+}  // namespace rworld
 namespace missions {
 void load();
 int buildMenu();
