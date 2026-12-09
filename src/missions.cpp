@@ -560,17 +560,19 @@ int buildMenu() {
             ui::refresh();
             util::notify("%zu story missions loaded", g_ms.size());
         });
-        m.toggle("Go To The Marker", "After a replay, take you to where the mission's marker is, on the ground, instead of "
-                  "leaving you where you stood. The same jump as Jump to Start.",
-                  [] { return g_jumpAfterReplay; }, [](bool on) {
-                      g_jumpAfterReplay = on;
-                      util::Ini ini;
-                      ini.load(configPath());
-                      ini.seti("go_to_marker", on ? 1 : 0);
-                      if (!ini.save(configPath(), "# Kerosene Mission Selector settings\n"))
-                          util::notify("Couldn't save missions.ini");
-                      util::notify(on ? "Replay will take you to the marker" : "Replay will leave you where you are");
-                  });
+        // The toggle edits g_jumpAfterReplay directly, so its onChange writes what was just set.
+        m.toggle("Go To The Marker", &g_jumpAfterReplay,
+                 "After a replay, take you to where the mission's marker is, on the ground, instead of leaving you where "
+                 "you stood. The same jump as Jump to Start.",
+                 [] {
+                     util::Ini ini;
+                     ini.load(configPath());
+                     ini.seti("go_to_marker", g_jumpAfterReplay ? 1 : 0);
+                     if (!ini.save(configPath(), "# Kerosene Mission Selector settings\n"))
+                         util::notify("Couldn't save missions.ini");
+                     util::notify(g_jumpAfterReplay ? "Replay will take you to the marker"
+                                                      : "Replay will leave you where you are");
+                 });
         m.info("Coverage", "Every title in the table, and how each one is re-offered. Node: its story node (and the hub "
               "that carries its marker). Content: no node in the engine, so its content alone. Marker only: neither, so "
               "there is nothing to re-offer and Jump to Start takes you to where it begins.",
