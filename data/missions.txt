@@ -1,0 +1,24 @@
+# Kerosene mission list: Mission Selector reads this file.
+# id | chapter | kind | name | x | y | z | time | weather | vehicle | weapons | flags | note
+#   x y z: the mission's spot. 0 0 0 (or flags "noposition") means it has none yet: stand where the mission
+#          starts in game and use Mission Selector > Set This Spot From Here (saved to missions_fixes.txt).
+#   time: HH:MM. weather: a weather type (Time & Weather lists them). vehicle: a model name from vehicles.txt.
+#   weapons: Basic, Gunslinger, Heavy or Stealth (the game's own loadouts), or 0-3.
+#   flags: starter, approx, noposition (free text, comma separated).
+#
+# This shipped list is a STARTER: each row is a real place in locations.txt, so the selector works before you
+# extract anything, but they are not the game's own missions. Rebuild the list from your game files with:
+#   python tools\extract_missions.py "C:\Users\alexc\Downloads\Grand Theft Auto VI" --out data
+# (or add rows by hand, or place-anchored ones with --from-locations data\locations.txt).
+S001|Starter Entries|Place-anchored|Jason's House|-2351.5|-5530.0|0|07:00|Clear|bison|Basic|starter,approx|Key Lento (Locations L266): the story's opening home, and a truck outside.
+S002|Starter Entries|Place-anchored|The Other Protagonist's Street|-2302.7|-5468.0|0|12:00|Sunny|dominator|Gunslinger|starter,approx|Key Lento (Locations L506/L1019): the neighbours' houses on Peach Palm Dr.
+S003|Starter Entries|Place-anchored|Starfish Island|906.3|661.1|0|19:30|Clear|-|-|starter,approx|Starfish Island (Locations L2731, Vercetti Estate): the causeway in, at dusk.
+S004|Starter Entries|Place-anchored|Vice City Casino|-173.1|3108.8|0|22:00|Clear|sultan|Gunslinger|starter,approx|Vice-Dale County (Locations L2030): the casino front, at night.
+S005|Starter Entries|Place-anchored|Leonida State Prison|-5045.4|1822.2|0|06:30|Fog|riot|Heavy|starter,approx|Kelly County (Locations L527): the gate, early.
+S006|Starter Entries|Place-anchored|Abandoned Observatory|-4425.9|5357.0|0|21:00|Clear|sanchez|Basic|starter,approx|Kelly County (Locations L833, unconfirmed on the map): a hilltop at night.
+S007|Starter Entries|Place-anchored|Vice City International Airport|-2860.3|-273.3|0|15:00|Sunny|dodo|Basic|starter,approx|Vice City, Airport (Locations L1289, the runway): a plane waiting.
+S008|Starter Entries|Place-anchored|Gellhorn International Raceway|-6733.3|2325.4|0|14:00|Sunny|buffalo|Basic|starter,approx|Port Gellhorn (Locations L281): the track, in daylight.
+S009|Starter Entries|Place-anchored|Capri City Jackals Stadium|-6409.2|-210.7|0|18:00|Showers|-|-|starter,approx|Capri (Locations L1064): a crowd, and rain.
+S010|Starter Entries|Place-anchored|Ambrosia Rodeo|-3156.1|4367.6|0|20:00|Clear|-|Gunslinger|starter,approx|Ambrosia (Locations L926): the rodeo grounds, in the evening.
+S011|Starter Entries|Place-anchored|Vice Beach Police Department|1494.9|400.2|0|09:00|Clear|lowline|Basic|starter,approx|Vice Beach (Locations L1293): the front desk, and a cruiser outside.
+S012|Starter Entries|Place-anchored|Capri Harbour|-7142.9|55.7|0|05:30|Mist|dinghy|Stealth|starter,approx|Capri (Locations L1883, La Costa): the water at first light.
