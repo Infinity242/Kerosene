@@ -99,9 +99,16 @@ std::wstring configPath() { return util::dataDir() + L"missions.ini"; }
 //
 // So the jump lands you BESIDE the marker, far enough out that walking in is the ordinary trigger, and near enough
 // that it is a few seconds' walk. 0 = do not move (the reference mod's behaviour). Kept in missions.ini.
-int g_jumpDistance = 100;     // metres out from the marker; 0 = stay where you are
+int g_jumpDistance = 50;      // metres out from the marker; 0 = stay where you are
 bool g_jumpThisRun = false;   // set by a replay, acted on when the run finishes
+bool g_jumpPending = false;   // armed, waiting for the marker to settle
+bool g_jumpDone = false;      // moved, waiting to report
 Vector3 g_runStart{};         // where that replay's mission begins
+double g_jumpAt = 0;
+// After the last flag clear, the story flow has to re-queue the node and place the location state. The reference mod
+// on PS5 waits for the marker there; this waits too, before moving the player. Without the wait the player arrives and
+// the mission triggers while its own start is still being set up, which starts it in a state it will not run from.
+constexpr double kSettleSeconds = 3.0;
 
 // Somewhere `metres` from the marker, on the ground, at a bearing away from it: a spot to walk in from.
 Vector3 approachPoint(const Vector3& marker, int metres) {
@@ -309,8 +316,10 @@ void plan(int i, bool undo) {
         }
         // Last, and unconditional: these are what hold a finished mission shut. The re-queue in the clear is what puts
         // the mission back in the story flow, so it has to see the content and nodes already in place (hence last).
-        pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
+        // Bit 7 is cleared first: a finished mission is marked completed, and clearing that is the step that re-queues
+        // it. Bit 10 follows in case the mission was hidden rather than completed.
         pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
+        pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
     } else {
         // Restore puts a finished mission back the way a finished mission is: completed and hidden, its node off and its
         // content out. Symmetric with the replay above, so nothing a replay cleared is left cleared.
