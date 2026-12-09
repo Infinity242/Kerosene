@@ -416,17 +416,23 @@ int buildMenu() {
             const int first = v.empty() ? -1 : v.front();
             if (first < 0) continue;
             const Mission& ms = g_ms[size_t(first)];
+            // A title's route is its seed's business, not its first row's: a title with one variant the engine has no
+            // node for and another it does (Hidden Charges, Ocean Beach, Overnight Charges, Car Service, The End of the
+            // Road) is re-offered by node like any other. Reading only the first variant called five of them
+            // "content only" and drew nothing for them.
+            const bool anyNode = std::any_of(v.begin(), v.end(), [](int i) { return !g_ms[size_t(i)].noEngine; });
+            const bool anyContent = std::any_of(v.begin(), v.end(), [](int i) { return g_ms[size_t(i)].hasContent; });
             m.link(t, g_mission,
-                   ms.noEngine ? (ms.hasContent ? "No story node in the engine: re-offered by its content alone."
-                                                : "Nothing in the story state to re-offer: Jump to Start takes you to where it begins.")
-                               : "Pick Replay and its marker comes back on the map.",
+                   anyNode ? "Pick Replay and its marker comes back on the map."
+                           : anyContent ? "No story node in the engine: re-offered by its content alone."
+                                        : "Nothing in the story state to re-offer: Jump to Start takes you to where it begins.",
                    [first] { g_sel = first; });
-            m.val([first] {
+            m.val([first, anyNode, anyContent] {
                 const Mission& s = g_ms[size_t(first)];
-                if (s.noEngine && !s.hasContent) return std::string("marker only");
+                if (!anyNode && !anyContent) return std::string("marker only");
                 const auto it = g_titleState.find(s.title);
                 if (it != g_titleState.end()) return it->second;  // what a run left it as
-                return s.noEngine ? std::string("content") : std::string("not read yet");
+                return anyNode ? std::string("not read yet") : std::string("content");
             });
         }
     };
@@ -527,11 +533,14 @@ int buildMenu() {
               "that carries its marker). Content: no node in the engine, so its content alone. Marker only: neither, so "
               "there is nothing to re-offer and Jump to Start takes you to where it begins.",
               [] {
+                  // Counted per title, over all its variants: one variant with a node makes the title a node replay.
                   int node = 0, content = 0, none = 0;
                   for (const std::string& t : g_titles) {
-                      const Mission& m = g_ms[size_t(g_byTitle.at(t).front())];
-                      if (!m.noEngine) ++node;
-                      else if (m.hasContent) ++content;
+                      const std::vector<int>& v = g_byTitle.at(t);
+                      const bool anyNode = std::any_of(v.begin(), v.end(), [](int i) { return !g_ms[size_t(i)].noEngine; });
+                      const bool anyContent = std::any_of(v.begin(), v.end(), [](int i) { return g_ms[size_t(i)].hasContent; });
+                      if (anyNode) ++node;
+                      else if (anyContent) ++content;
                       else ++none;
                   }
                   return util::fmt("%zu titles: %d by node, %d by content, %d marker only", g_titles.size(), node, content, none);
