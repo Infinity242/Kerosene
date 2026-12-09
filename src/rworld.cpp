@@ -1,25 +1,31 @@
-// Kerosene - Rest of World: the places the game only streams while a story moment needs them.
+// Kerosene - Rest of World: the places the game only mounts while a story moment needs them.
 //
 // GTA VI ships more world than free roam mounts. The layout manifest lists dedicated packs for it -
 // pack\story000_restofworld, pack\core_restofworld - and those are the maps behind the endings that take the story out
 // of Leonida. During ordinary play they are in the package but not mounted, which is why teleporting to one puts you
 // through the floor: the collision was never streamed.
 //
-// The engine already knows how to mount one on demand. A "world state" is a named entry in a table the scripts use
-// (SCRIPT::_WORLD_STATE_*), and the story requests the one it needs:
+// THE MECHANISM
+// The engine mounts one through its world-state table. The story scripts request the state they need:
 //
-//   _WORLD_STATE_IS_VALID(hash)                    -> BOOL    is there a state with this name?
-//   _WORLD_STATE_REQUEST(state, requester, p2, p3) -> BOOL    ask for it, at priority 5; true when it exists
+//   _WORLD_STATE_IS_VALID(hash)                    -> BOOL    is there a state with this hash?
+//   _WORLD_STATE_REQUEST(state, requester, p2, p3) -> BOOL    ask for it at priority 5
 //   _WORLD_STATE_IS_ACTIVE(group, state)           -> BOOL    is it the active one?
 //   _WORLD_STATE_RELEASE_REQUEST(state, requester) -> void    let it go again
 //
-// So the way in is: find a name that IS_VALID accepts, REQUEST it, then place the player once it is active. Nothing
-// here is an address; the four ids are per-build and live in src/builds/worldstates.h.
+// WHERE THE HASHES COME FROM
+// Not from names. The states are not hashed long identifiers: each entry in the table carries a short code written
+// next to its hash ("LOC", "CH", "wn", "id"), which is why every spelling tested against the game came back "no".
+// The table is reachable from the code instead. One of the functions the four handlers above all reach is
 //
-// NAMES
-// A world state's name is a hash, and the hash is not of a name we know yet: the names are content, hashed by the
-// game's own tooling. The names file (data\worldstates.txt) therefore holds the spellings worth testing, and the
-// page's Test row asks the game which of them exist. Anything the game says yes to becomes a Request button.
+//     48 8B 05 <rel>   mov rax, [rip+rel]     ; the table object
+//     48 8B 48 08      mov rcx, [rax+8]       ; the bucket array
+//     8B 50 10         mov edx, [rax+0x10]    ; bucket count
+//     E9 <rel>         jmp ...
+//
+// so reading [image + the slot that instruction uses] gives the table, and the table gives every state the game has
+// right now: their hashes, their codes, and the value each one holds. That is what this page lists, so there is
+// nothing to guess and a new game build only needs the one RVA (src/builds/worldstates.h).
 #include "kerosene.h"
 #include "builds/worldstates.h"
 
@@ -28,66 +34,102 @@
 namespace rworld {
 namespace {
 
-struct Place {
-    std::string name;      // what the menu calls it
-    std::string token;     // what was hashed (a game name, or 0xHASH)
+struct Entry {
     uint32_t hash = 0;
-    bool coordinates = false;
-    Vector3 at{};
-    std::string state;     // not tested / not in this build / found / requested / active / released
+    std::string code;      // the short tag the game writes beside the hash
+    uint32_t value = 0;    // the entry's 32-bit value
+    std::string state;     // what a request did with it
 };
 
-std::vector<Place> g_places;
+std::vector<Entry> g_entries;
+std::map<uint32_t, std::string> g_state;  // hash -> the last thing that happened to it
 int g_root = -1;
-uint32_t g_requester = 0;  // this script's own name, the way the game's scripts identify themselves
+uint32_t g_requester = 0;
 double g_nextPoll = 0;
 uint32_t g_polling = 0;
-
-std::wstring listPath() { return util::dataDir() + L"worldstates.txt"; }
+std::string g_table;   // what the last read of the table said
 
 worldstates::Natives g_n;
 
-uint32_t parseHash(const std::string& s) {
-    if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) return uint32_t(strtoul(s.c_str(), nullptr, 16));
-    const bool digits = !s.empty() && s.find_first_not_of("0123456789") == std::string::npos;
-    if (digits) return uint32_t(strtoul(s.c_str(), nullptr, 10));
-    return util::joaat(s.c_str());
+// A checked read of the game's memory: every address is confirmed committed before it is touched, the way wallet.cpp
+// does it, because the table moves as the game mounts and releases regions.
+bool readMem(uint64_t at, void* out, size_t n) {
+    if (!at || !out || !n) return false;
+    MEMORY_BASIC_INFORMATION mi{};
+    if (!VirtualQuery(reinterpret_cast<void*>(at), &mi, sizeof mi) || mi.State != MEM_COMMIT) return false;
+    if (mi.Protect & PAGE_NOACCESS || mi.Protect & PAGE_GUARD) return false;
+    if (at + n > uint64_t(reinterpret_cast<uint8_t*>(mi.BaseAddress) + mi.RegionSize)) return false;
+    memcpy(out, reinterpret_cast<const void*>(at), n);
+    return true;
 }
 
-void setState(uint32_t hash, const std::string& s) {
-    for (Place& p : g_places)
-        if (p.hash == hash) p.state = s;
+// Read the game's world-state table. False when it isn't there yet (no save loaded), or the slot has moved.
+bool readTable() {
+    g_entries.clear();
+    const worldstates::Table t = worldstates::tableForBuild(KEROSENE_GAME_BUILD);
+    if (!t.slotRva) {
+        g_table = "this build's table address is not known yet";
+        return false;
+    }
+    const uint64_t base = reinterpret_cast<uint64_t>(getGameBase());
+    if (!base) {
+        g_table = "the game's image isn't loaded yet";
+        return false;
+    }
+    const uint64_t slot = base + t.slotRva;
+    uint64_t obj = 0;
+    if (!readMem(slot, &obj, sizeof obj) || !obj) {
+        g_table = util::fmt("no table yet (load a save first)");
+        return false;
+    }
+    uint64_t buckets = 0;
+    uint32_t nb = 0, ne = 0;
+    if (!readMem(obj + 8, &buckets, sizeof buckets) || !readMem(obj + 0x10, &nb, 4) || !readMem(obj + 0x18, &ne, 4)) {
+        g_table = util::fmt("the table at 0x%llX wouldn't read", obj);
+        return false;
+    }
+    if (!buckets || !nb || nb > 8192) {
+        g_table = util::fmt("table 0x%llX: %u buckets, not a hash table", obj, nb);
+        return false;
+    }
+    // Each non-null bucket holds 16-byte entries; a slot with no printable code is not one of ours.
+    std::map<uint32_t, std::string> seen;
+    for (uint32_t i = 0; i < nb; ++i) {
+        uint64_t b = 0;
+        if (!readMem(buckets + uint64_t(i) * 8, &b, sizeof b) || !b) continue;
+        for (int e = 0; e < 16; ++e) {
+            const uint64_t at = b + uint64_t(e) * 16;
+            uint32_t hash = 0, value = 0;
+            char code[4] = {0, 0, 0, 0};
+            if (!readMem(at, &hash, 4) || !readMem(at + 8, &value, 4) || !readMem(at + 12, code, 3)) break;
+            bool printed = false;
+            for (int k = 0; k < 3; ++k)
+                if (code[k] >= 0x20 && code[k] <= 0x7E) printed = true;
+            if (!hash || !printed) continue;
+            if (seen.count(hash)) continue;
+            std::string c;
+            for (int k = 0; k < 3; ++k)
+                if (code[k] >= 0x20 && code[k] <= 0x7E) c += code[k];
+            seen[hash] = c;
+            Entry en;
+            en.hash = hash;
+            en.code = c;
+            en.value = value;
+            en.state = g_state.count(hash) ? g_state[hash] : std::string();
+            g_entries.push_back(en);
+        }
+    }
+    g_table = util::fmt("table 0x%llX: %u buckets, %u states", obj, nb, g_entries.size());
+    return !g_entries.empty();
 }
 
 }  // namespace
 
 void load() {
-    g_places.clear();
     g_n = worldstates::forBuild(KEROSENE_GAME_BUILD);
-    for (const std::string& raw : util::readLines(listPath())) {
-        const std::string line = util::trim(raw);
-        if (line.empty() || line[0] == '#') continue;
-        const std::vector<std::string> c = util::split(line, '|');
-        if (c.size() < 2) continue;
-        Place p;
-        p.name = util::trim(c[0]);
-        p.token = util::trim(c[1]);
-        if (p.name.empty() || p.token.empty()) continue;
-        p.hash = parseHash(p.token);
-        if (!p.hash) continue;
-        // The position is optional, which is why the first two columns of the file are the only required ones. Reading
-        // c[2] unconditionally indexed past the end of a two-column line and faulted the whole script on load.
-        const std::vector<std::string> xyz = c.size() > 2 ? util::split(util::trim(c[2]), ',') : std::vector<std::string>();
-        if (xyz.size() >= 3) {
-            p.at = game::vec(strtof(xyz[0].c_str(), nullptr), strtof(xyz[1].c_str(), nullptr), strtof(xyz[2].c_str(), nullptr));
-            p.coordinates = std::fabs(p.at.x) > 0.5f || std::fabs(p.at.y) > 0.5f;
-        }
-        p.state = "not tested";
-        g_places.push_back(p);
-    }
-    // The requester id the game's own scripts pass is the hash of the script's name.
     g_requester = util::joaat("kerosene_rworld");
-    util::log("rworld: %zu places, world-state natives %s; requester 0x%08X", g_places.size(),
+    readTable();
+    util::log("rworld: %s; natives %s; requester 0x%08X", g_table.c_str(),
               worldstates::complete(g_n) ? "complete" : "incomplete", g_requester);
 }
 
@@ -97,41 +139,25 @@ bool supported(std::string* why) {
     return false;
 }
 
-// Test one hash: IS_VALID is read-only, so asking about a name costs nothing.
-void test(uint32_t hash) {
-    if (!g_n.isValid || !game::nativeOk(g_n.isValid)) {
-        setState(hash, "can't test: no native");
-        return;
-    }
-    const BOOL valid = vh::invoke<BOOL>(g_n.isValid, hash);
-    setState(hash, valid ? "found" : "not in this build");
-}
-
-void testAll() {
-    for (const Place& p : g_places) test(p.hash);
-    int found = 0;
-    for (const Place& p : g_places) found += p.state == "found" ? 1 : 0;
-    util::log("rworld: tested %zu names, %d exist in this build", g_places.size(), found);
-    util::notify("%d of %zu world states exist in this build", found, g_places.size());
+void refresh() {
+    readTable();
     ui::refresh();
 }
 
-// Ask the game to mount a world state. The request is refused (and says so) when the name isn't one of its own.
 bool request(uint32_t hash) {
     std::string why;
     if (!supported(&why)) {
-        setState(hash, why);
+        g_state[hash] = why;
         return false;
     }
     if (!game::nativeOk(g_n.isValid) || !vh::invoke<BOOL>(g_n.isValid, hash)) {
-        setState(hash, "not in this build");
-        util::notify("That world state isn't in this build");
+        g_state[hash] = "the game says it has no such state";
+        util::notify("The game doesn't know that world state");
         ui::refresh();
         return false;
     }
-    // p2 and p3 are hashes the story passes alongside the state; 0 is what a plain request uses.
     const BOOL asked = vh::invoke<BOOL>(g_n.request, hash, g_requester, 0u, 0u);
-    setState(hash, asked ? "requested" : "request refused");
+    g_state[hash] = asked ? "requested" : "request refused";
     util::log("rworld: request 0x%08X as 0x%08X: %s", hash, g_requester, asked ? "accepted" : "refused");
     if (asked) {
         g_polling = hash;
@@ -147,7 +173,7 @@ bool request(uint32_t hash) {
 void release(uint32_t hash) {
     if (!g_n.release || !game::nativeOk(g_n.release)) return;
     vh::invoke<void>(g_n.release, hash, g_requester);
-    setState(hash, "released");
+    g_state[hash] = "released";
     util::log("rworld: released 0x%08X", hash);
     util::notify("Released");
     ui::refresh();
@@ -160,27 +186,13 @@ void tick(double now) {
         g_polling = 0;
         return;
     }
-    // IS_ACTIVE takes the group and the state; our own state is its own group (0), which is what a plain request is.
-    const BOOL active = vh::invoke<BOOL>(g_n.isActive, 0u, g_polling);
-    if (!active) return;
+    if (!vh::invoke<BOOL>(g_n.isActive, 0u, g_polling)) return;
     const uint32_t done = g_polling;
-    setState(done, "active: the world is mounted");
+    g_state[done] = "active: the world is mounted";
     g_polling = 0;
     util::log("rworld: 0x%08X is active now", done);
-    // Place the player if the table knows where this place is. The ground streams with the world, so this is the one
-    // moment a teleport there can land.
-    for (const Place& p : g_places) {
-        if (p.hash != done || !p.coordinates) continue;
-        teleport::Request r;
-        r.to = p.at;
-        r.mode = teleport::Mode::Ground;
-        r.label = p.name;
-        teleport::go(r);
-        util::log("rworld: going to %s at %.1f, %.1f, %.1f", p.name.c_str(), p.at.x, p.at.y, p.at.z);
-        break;
-    }
-    util::notify("Mounted: the world state is active");
-    ui::refresh();
+    util::notify("Mounted: that world state is active");
+    refresh();
 }
 
 int buildMenu() {
@@ -188,59 +200,38 @@ int buildMenu() {
     ui::get(g_root).rebuild = [](ui::Menu& m) {
         std::string why;
         const bool ok = supported(&why);
-        m.info("What this is", "The maps GTA VI only mounts while a story moment needs them: the packs named "
-              "story000_restofworld and core_restofworld. Free roam doesn't load them, which is why a teleport there "
-              "falls through the floor. Requesting the world state makes the game mount one.",
+        m.info("What this is", "The maps GTA VI only mounts while a story moment needs them: the packs the layout "
+              "manifest calls story000_restofworld and core_restofworld. Free roam doesn't load them, which is why a "
+              "teleport there falls through the floor. Requesting a world state makes the game mount one.",
               [] { return g_polling ? std::string("loading...") : std::string(); });
+        m.info("The table", "Read live out of the game's own memory: every world state it has, right now. The states "
+              "aren't named by long identifiers, which is why every spelling tried against them came back no.",
+              [] { return g_table; });
         m.info("Natives", ok ? "The world-state natives this needs are in the running game."
                               : "This build's world-state natives aren't identified yet, so nothing can be mounted.",
                [ok] { return std::string(ok ? "yes" : "not yet"); });
-        m.action("Test Every Name", "Ask the game which of the names in worldstates.txt it actually has. This only "
-                 "reads, so it is always safe.", [] { testAll(); });
-        if (!ok) m.na();
-        int found = 0;
-        for (const Place& p : g_places)
-            found += (p.state == "found" || p.state.rfind("active", 0) == 0) ? 1 : 0;
-        m.info("Found", "Names the game accepted, out of the ones in the table.", [found] {
-            return util::fmt("%d of %zu", found, g_places.size());
-        });
-        for (size_t i = 0; i < g_places.size(); ++i) {
-            const uint32_t hash = g_places[i].hash;
-            const std::string token = g_places[i].token;
-            const std::string label = g_places[i].name;
-            const bool hasPos = g_places[i].coordinates;
-            const std::string state = g_places[i].state;
-            const bool known = state == "found" || state.rfind("active", 0) == 0 || state == "requested";
-            const bool active = state.rfind("active", 0) == 0;
-            m.action(label, util::fmt("%s  /  0x%08X. Request mounts it once the game confirms it has this one.",
-                                      token.c_str(), hash),
+        m.action("Read The Table Again", "Read the game's world-state table fresh: it grows and shrinks as the game "
+                 "mounts and releases regions, so a place that isn't listed now may appear later.",
+                 [] { refresh(); util::notify("Read %zu world states", g_entries.size()); });
+        for (size_t i = 0; i < g_entries.size(); ++i) {
+            const uint32_t hash = g_entries[i].hash;
+            const std::string label = util::fmt("%s  0x%08X", g_entries[i].code.c_str(), g_entries[i].hash);
+            const std::string state = g_entries[i].state;
+            m.action(label, util::fmt("Code '%s', value 0x%08X. Request asks the game to mount this world state.",
+                                      g_entries[i].code.c_str(), g_entries[i].value),
                      [hash] { request(hash); });
-            if (!ok || !known) m.na();
-            m.val([i] { return g_places[i].state; });
-            if (active) {
-                m.action(label + " (release)", "Let the world state go again, the way the story script does.",
+            if (!ok) m.na();
+            m.val([i] { return g_entries[i].state.empty() ? std::string("not touched") : g_entries[i].state; });
+            if (state.rfind("active", 0) == 0) {
+                m.action(label + " (release)", "Let it go again, the way the story script does.",
                          [hash] { release(hash); });
-                if (hasPos) {
-                    const Vector3 at = g_places[i].at;
-                    m.action(label + " (go there)", "Put you at the place once it is mounted.", [at, label] {
-                        teleport::Request r;
-                        r.to = at;
-                        r.mode = teleport::Mode::Ground;
-                        r.label = label;
-                        teleport::go(r);
-                    });
-                }
-            } else if (hasPos && known) {
-                m.val([] { return std::string("has a position"); });
             }
         }
-        m.action("Reload The Table", "Re-read data\\worldstates.txt.", [] {
-            load();
-            ui::refresh();
-            util::notify("%zu places loaded", g_places.size());
-        });
-        m.info("Adding names", "worldstates.txt is one place per line: Name|token|x,y,z. The token is a game name "
-              "(hashed with joaat) or 0xHASH. Anything Test Every Name reports as 'found' is one of the game's own.",
+        if (g_entries.empty())
+            m.info("Nothing read", "Load a save, then press Read The Table Again: the table only exists once the game "
+                  "has a world.", [] { return std::string(); });
+        m.info("How it is found", "src/builds/worldstates.h holds one address for this build: the slot the game's own "
+              "world-state code reads the table from. Everything else is read through it.",
               [] { return std::string(); });
     };
     return g_root;
