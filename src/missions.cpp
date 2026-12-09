@@ -1,10 +1,11 @@
 // Kerosene - Mission Selector: the mission list, each mission's spot on the map, and the scene it needs.
 //
-// GTA VI 1.0.2.1 has no mission, checkpoint or script-flow native (docs/KNOWN-LIMITS.md), so a plugin can't start a
-// mission or skip one of its checkpoints. What this page does is everything around a mission, on calls that are
-// already proven in game:
+// GTA VI 1.0.2.1 has no mission, checkpoint or script-flow native (docs/KNOWN-LIMITS.md), so a plugin can't start one
+// of the game's own story missions or skip one of its checkpoints. What this page does instead is list them, take you
+// to one, dress the world for it, and play a Kerosene mission of its own at that spot, on calls already proven in game:
 //   * the list (Kerosene\missions.txt): by chapter, searchable, nearest first, favourites, recent and what's still
 //     to do. tools\extract_missions.py rebuilds it from your own game files;
+//   * Start Mission: Kerosene runs the mission itself (missionrun.cpp: its targets, a clock, a pass and a fail);
 //   * Jump to Start: the mission's spot through the menu's landing (teleport.cpp), so you arrive on the ground (or
 //     the water) and never under it;
 //   * a marker for it on the game's own map (engine::blips: the calls behind Visuals > Game Minimap Blips);
@@ -482,9 +483,12 @@ void rebuildMission(ui::Menu& m) {
                  ui::refresh();
              })
         .val([isCur] { return isCur ? std::string("yes") : std::string(); });
+    // The scene sets the clock and the weather from the file, so its badges go on the row itself: each of those is a
+    // call the menu's Time & Weather page already makes, but that a mission row's own values behave the same is
+    // this page's business, not something checked in game yet.
     m.action("Apply The Mission's Scene",
              "Sets the time of day and the weather it lists, gives you its weapon set and spawns its vehicle clear of you "
-             "on the ground. Nothing here starts a mission: this build has no mission native.",
+             "on the ground. A run sets its own time and weather when it starts; use this to look around the spot first.",
              [i] { setScene(i); });
     if (!isNone(ms.time) || !isNone(ms.weather) || !isNone(ms.vehicle) || ms.weapons >= 0) m.exp();
     m.action("Set This Spot From Here",
