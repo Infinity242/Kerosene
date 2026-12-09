@@ -219,14 +219,16 @@ void start(const std::string& id, const std::string& name, const std::string& pl
     case Kind::Rampage:
         g_run.goal = 8;
         g_run.cash = 6000;
-        g_run.ends = now + clock * 60.0;
+        g_run.length = clock * 60.0;
+        g_run.ends = now + g_run.length;
         spawnEnemies(8, false);
         util::notify("%s: put down 8 in %s", name.c_str(), clockText(g_run.ends - now).c_str());
         break;
     case Kind::Survive:
-        g_run.goal = clock * 30;  // the clock, in seconds: hold out that long
+        g_run.length = clock * 30.0;  // the clock, in seconds: hold out that long
+        g_run.goal = int(g_run.length);
         g_run.cash = 5000;
-        g_run.ends = now + g_run.goal;
+        g_run.ends = now + g_run.length;
         g_run.nextWave = now + 20.0;
         spawnEnemies(2, false);
         util::notify("%s: hold out for %s", name.c_str(), clockText(g_run.ends - now).c_str());
@@ -234,7 +236,8 @@ void start(const std::string& id, const std::string& name, const std::string& pl
     case Kind::Delivery:
         g_run.goal = 1;
         g_run.cash = 4000;
-        g_run.ends = now + clock * 60.0;
+        g_run.length = clock * 60.0;
+        g_run.ends = now + g_run.length;
         {
             // A drop 350 m out, on the ground when there is any: the same ground probe every spawn uses.
             const float ang = float(rand() % 628) * 0.01f;
@@ -252,7 +255,8 @@ void start(const std::string& id, const std::string& name, const std::string& pl
     case Kind::Hit:
         g_run.goal = 1;
         g_run.cash = 8000;
-        g_run.ends = now + clock * 60.0;
+        g_run.length = clock * 60.0;
+        g_run.ends = now + g_run.length;
         spawnEnemies(1, true);
         util::notify("%s: one target, and he shoots back", name.c_str());
         break;
@@ -260,7 +264,8 @@ void start(const std::string& id, const std::string& name, const std::string& pl
     default:
         g_run.goal = 3;
         g_run.cash = 3000;
-        g_run.ends = now + clock * 60.0;
+        g_run.length = clock * 60.0;
+        g_run.ends = now + g_run.length;
         spawnEnemies(3, false);
         util::notify("%s: clear them out", name.c_str());
         break;
@@ -309,26 +314,17 @@ void tick(double now) {
 
     if (ENTITY::IS_ENTITY_DEAD(me)) return finish(Stage::Failed, "you went down");
     const Vector3 where = game::coords(game::mover());
-    // The landing is a job: Start Mission returns long before it finishes, and the player is still where they were.
-    // Until they've reached the spot the run is not armed: nothing fails, and the clock has not started.
+    // The landing is a job: Start Mission returns long before it finishes, and the player is still where they were. So
+    // a run isn't armed until they've reached the spot (40 m: the landing can put them a step off), and nothing can
+    // fail before that. The clock starts on arrival too, so the travel doesn't eat it.
     if (!g_run.armed) {
-        if (game::dist(where, g_run.at) > kLeaveM) {
-            if (game::dist(game::coords(me), g_run.at) > 40.f) return;  // still on the way
-            g_run.armed = true;
-        } else {
-            g_run.armed = true;
-        }
-        const double travel = now - (g_run.ends - double(g_run.goal < 100 ? g_run.goal : 0) * 0.0);
-        (void)travel;
-        if (g_run.armed) {  // the clock starts on arrival, not on the press
-            const double length = g_run.kind == Kind::Survive ? double(g_run.goal) : g_run.length;
-            g_run.ends = now + length;
-            g_run.nextWave = now + 20.0;
-            if (g_run.kind == Kind::Survive) g_run.goal = int(length);
-            util::log("missionrun: armed at the spot, %s on the clock", clockText(length).c_str());
-        }
+        if (game::dist(where, g_run.at) > 40.f) return;  // still on the way
+        g_run.armed = true;
+        g_run.ends = now + g_run.length;
+        g_run.nextWave = now + 20.0;
+        if (g_run.kind == Kind::Survive) g_run.goal = int(g_run.length);
+        util::log("missionrun: armed at the spot, %s on the clock", clockText(g_run.length).c_str());
     }
-    if (!g_run.armed) return;
     if (g_run.kind != Kind::Delivery && game::dist(where, g_run.at) > kLeaveM)
         return finish(Stage::Failed, "you left the area");
 
