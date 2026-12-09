@@ -257,11 +257,12 @@ void plan(int i, bool undo) {
         return;
     }
     const uint32_t loc = hex32(m.location);
+    const bool hasNode = !m.noEngine && m.keyHash != 0;
     if (!undo) {
         // Content first, then the nodes the marker comes from, then the completed bits, so the re-queue finds the rest.
         if (m.hasContent) pushStep(Step::Kind::ContentOn, m, 0, true, "content on");
-        pushStep(Step::Kind::NodeOn, m, 0, true, "node on");
-        if (!m.ownLocation) {
+        if (hasNode) pushStep(Step::Kind::NodeOn, m, 0, true, "node on");
+        if (hasNode && !m.ownLocation) {
             Step hub;
             hub.kind = Step::Kind::NodeOn;
             hub.key = loc;
@@ -279,7 +280,7 @@ void plan(int i, bool undo) {
         const bool wasHidden = it != g_runs.end() && it->second.valid ? it->second.hidden : hidden;
         if (wasDone) pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
         if (wasHidden) pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
-        if (!m.ownLocation) {
+        if (hasNode && !m.ownLocation) {
             Step hub;
             hub.kind = Step::Kind::NodeOff;
             hub.key = loc;
@@ -288,7 +289,7 @@ void plan(int i, bool undo) {
             hub.undo = true;
             g_queue.push_back(hub);
         }
-        pushStep(Step::Kind::NodeOff, m, 0, false, "node off", true);
+        if (hasNode) pushStep(Step::Kind::NodeOff, m, 0, false, "node off", true);
         if (m.hasContent) pushStep(Step::Kind::ContentOff, m, 0, false, "content off", true);
     }
     g_lastKey = m.key;
