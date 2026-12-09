@@ -130,15 +130,15 @@ bool readTable() {
                     ++letters;
             if (letters < 2) continue;
             ++candidates;
-            // The game says whether it has this one. Without the native, keep it (the page then says unverified).
-            if (canCheck && !vh::invoke<BOOL>(g_n.isValid, hash)) {
-                ++rejected;
-                continue;
-            }
             std::string code;
             for (int k = 1; k < 4; ++k)
                 if (c[k] >= 0x20 && c[k] <= 0x7E) code += char(c[k]);
-            seen[hash] = code;
+            // The candidate is kept whether or not IS_VALID likes it, because IS_VALID is the one native in this set
+            // that nobody has adjudicated: when it said no to every candidate, the honest thing to show is the list
+            // with the answer beside it, so Request can be the judge.
+            const bool valid = canCheck && vh::invoke<BOOL>(g_n.isValid, hash) != FALSE;
+            if (!valid) ++rejected;
+            seen[hash] = valid ? code : (code + " ?");
             values[hash] = value;
         }
     }
