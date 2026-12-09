@@ -113,8 +113,8 @@ Vector3 approachPoint(const Vector3& marker, int metres) {
     for (int i = 0; i < 8; ++i) {
         const float a = float(i) * 0.785398163f;  // 45 degree steps
         const Vector3 p = game::vec(marker.x + std::cos(a) * r, marker.y + std::sin(a) * r, marker.z);
-        float z = game::groundZ(p);
-        if (z > bestZ) {
+        float z = 0.f;
+        if (game::groundZ(p, &z) && z > bestZ) {  // (Vector3, float*) -> bool; a spot with no ground is skipped
             bestZ = z;
             best = game::vec(p.x, p.y, z);
         }
