@@ -223,8 +223,7 @@ namespace rworld {
 void load();
 int buildMenu();
 void tick(double now);           // UI fiber: the poll that waits for a requested state to become active
-void test(uint32_t hash);        // ask the game whether it has this state (read-only)
-void testAll();
+void refresh();                  // re-read the game's world-state table out of its memory
 bool request(uint32_t hash);     // mount it
 void release(uint32_t hash);     // let it go again
 bool supported(std::string* why);
