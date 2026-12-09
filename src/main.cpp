@@ -25,7 +25,8 @@ void buildMenus() {
     const int visualsM = visuals::buildMenu();
     const int timeM = world::buildTime();
     const int mission = world::buildMission();
-    const int missionsSel = missions::buildMission();
+    const int missionsSel = missions::buildMenu();
+    const int rworldM = rworld::buildMenu();
     const int settingsM = settingsm::buildMenu();
 
     ui::get(creator).link("Saved Locations", marks, "Your named X, Y, Z bookmarks.");
@@ -48,6 +49,7 @@ void buildMenus() {
         .link("Visuals", visualsM, "ESP for peds and vehicles, waypoint marker, crosshair, radar, info panel, hide from capture.")
         .link("Time & Weather", timeM, "Slow motion, time-of-day scrubber, weather.")
         .link("Mission Selector", missionsSel, "Replay Rockstar's story missions from your finished save: their markers come back on the map.")
+        .link("Rest of World", rworldM, "The places the game only mounts while a story moment needs them: the maps behind the endings. Request one and the game loads it.")
         .link("Mission", mission, "Force a mission fail.")
         .link("Menu Settings", settingsM, "Position, colours, hotkeys, clean recording mode, diagnostics.");
 }
@@ -69,6 +71,7 @@ void uiMain() {
     bookmarks::load();
     locations::load();
     missions::load();
+    rworld::load();
     buildMenus();
 
     // One log line for the start (the notification says the same, so it isn't logged a second time).
@@ -119,6 +122,7 @@ void uiMain() {
             bodyguards::tick(now);
             world::tick(now);
             missions::tick(now);
+            rworld::tick(now);
             noclip::tick(now, dt);
             freecam::tick(now, dt);
             firstperson::tick(now);
