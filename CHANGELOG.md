@@ -24,7 +24,7 @@ Added
   this build, with its published mission table.
 
   The steps run in the order that matters (content, then the nodes, then the completed bits last, so the node's
-  re-queue finds the rest in place), one native per frame so the menu never waits, and each run ends by reading the
+  re-queue finds the rest in place), one native every 50 ms so the menu never waits, and each run ends by reading the
   state back and saying what it now is. Only the steps that are needed are run, so a mission that merely lost its
   marker takes one call.
 
@@ -34,8 +34,14 @@ Added
   minutes, and `docs\DEVELOPING.md` has the procedure. Everything else in the path is content, not addresses: story
   keys and 16-byte content ids are the game's own hashes, so `data\missions_story.txt` is the same in every build.
 
-  Replaying changes story state and **saving keeps the change**: Restore first, or keep a save from before. 10 of the
-  103 titles have no engine node and say so; 16 missions are Jason-only or Lucia-only and say so.
+  **All 103 titles are covered**, each by whichever route the game's story table allows: 93 by their story node (and
+  the hub node that carries the marker), 8 by their content alone (the engine has no node for them), and 2 (Randy's
+  Wish List, Take Out Kitty Litter) by neither, so their page offers Jump to Start to where the mission begins. The
+  page states that coverage itself. A title with several variants (up to six) acts on the one your save finished, read
+  from the story state and ranked by the table's own save, so a replay never re-offers a branch the save never
+  reached. 16 missions are Jason-only or Lucia-only and say so.
+
+  Replaying changes story state and **saving keeps the change**: Restore first, or keep a save from before.
 
 Developers
 - `src/missions.cpp` rewritten as the replay; `data\missions_story.txt` (new) is its table and
