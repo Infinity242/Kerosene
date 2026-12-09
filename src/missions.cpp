@@ -377,8 +377,11 @@ void stepOnce() {
         break;
     }
     ++g_changed;
-    util::log("missions: %s -> %s (%d of %zu)", g_runTitle.c_str(), s.text.c_str(), g_changed,
-              g_changed + int(g_queue.size()));
+    // g_changed counts the steps done, so the total is the done count plus what is still queued. Adding the two in
+    // printf's argument list is not that: `%d of %zu` with a mismatched pair prints nonsense (it did, in game).
+    const int doneCount = g_changed;
+    const int total = g_changed + int(g_queue.size());
+    util::log("missions: %s -> %s (%d of %d)", g_runTitle.c_str(), s.text.c_str(), doneCount, total);
     if (!g_queue.empty()) {
         g_nextStep = util::now() + kStepGap;
         return;
@@ -558,7 +561,8 @@ void tick(double now) {
 // once it is back.
 void draw() {
     if (!g_running || ui::hidden()) return;
-    const std::string line = g_runTitle + "   " + g_runWhy + util::fmt("   %d of %zu steps", g_changed, g_changed + int(g_queue.size()));
+    const int total = g_changed + int(g_queue.size());
+    const std::string line = g_runTitle + "   " + g_runWhy + util::fmt("   %d of %d steps", g_changed, total);
     const float size = 0.0165f;
     const float w = std::min(0.66f, float(util::utf8Len(line)) * size * 0.56f / ui::winAspect() + ui::PX(26));
     const float x = 0.5f - w * 0.5f, y = 0.020f, h = ui::PY(30);
