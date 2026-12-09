@@ -22,3 +22,17 @@ S009|Starter Entries|Place-anchored|Capri City Jackals Stadium|-6409.2|-210.7|0|
 S010|Starter Entries|Place-anchored|Ambrosia Rodeo|-3156.1|4367.6|0|20:00|Clear|-|Gunslinger|starter,approx|Ambrosia (Locations L926): the rodeo grounds, in the evening.
 S011|Starter Entries|Place-anchored|Vice Beach Police Department|1494.9|400.2|0|09:00|Clear|lowline|Basic|starter,approx|Vice Beach (Locations L1293): the front desk, and a cruiser outside.
 S012|Starter Entries|Place-anchored|Capri Harbour|-7142.9|55.7|0|05:30|Mist|dinghy|Stealth|starter,approx|Capri (Locations L1883, La Costa): the water at first light.
+#
+# The rows below are PLAYABLE: Start Mission runs them (Kerosene's own mission, not the game's). The kind column
+# picks what happens - Eliminate, Rampage, Survive, Delivery, Hit - and the time column is the clock in minutes
+# (05:00 = five minutes), so the same spot plays differently by kind and length.
+M001|Playable|Eliminate|Cell Block Sweep|-5045.4|1822.2|0|06:00|Fog|riot|Heavy|playable|Leonida State Prison (Locations L527): three of them by the gate, at dawn.
+M002|Playable|Hit|The Man In The Yard|-5045.4|1822.2|0|22:00|Clear|lowline|Gunslinger|playable|Same prison, one hard target, at night.
+M003|Playable|Rampage|Casino Floor|-.1|3108.8|0|23:00|Clear|-|Heavy|playable|Vice-Dale (Locations L2030): eight of them, against the clock.
+M004|Playable|Survive|Hold The Racetrack|-6733.3|2325.4|0|15:00|Sunny|buffalo|Gunslinger|playable|Gellhorn International Raceway (Locations L281): hold out while they come in waves.
+M005|Playable|Delivery|Run From The Racetrack|-6733.3|2325.4|0|08:00|Sunny|banshee|Basic|playable|Same track, a car, a drop 350 m out.
+M006|Playable|Survive|Beachhead|1945.8|649.1|0|10:00|Sunny|sanchez|Gunslinger|playable|Ocean View Hotel (Locations L36): hold the front of the hotel.
+M007|Playable|Rampage|Airfield Clearance|-7335.1|3252.5|0|07:00|Clear|sanchez|Heavy|playable|Wild Hog Airfield (Locations L1554).
+M008|Playable|Delivery|The Long Way Round|-3156.1|4367.6|0|06:00|Clear|dominator|Basic|playable|Ambrosia Rodeo (Locations L926): a drop out across the county.
+M009|Playable|Eliminate|Museum Pieces|1792.0|1474.0|0|19:00|Clear|comet7|Gunslinger|playable|Vice Museum of Art (Locations L85).
+M010|Playable|Hit|Mount Kalaga|-.5|6370.6|0|12:00|Mist|-|Heavy|playable|Mount Kalaga (Locations L530): one target, high ground.
