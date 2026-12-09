@@ -75,7 +75,9 @@ void load() {
         if (p.name.empty() || p.token.empty()) continue;
         p.hash = parseHash(p.token);
         if (!p.hash) continue;
-        const std::vector<std::string> xyz = util::split(util::trim(c[2]), ',');
+        // The position is optional, which is why the first two columns of the file are the only required ones. Reading
+        // c[2] unconditionally indexed past the end of a two-column line and faulted the whole script on load.
+        const std::vector<std::string> xyz = c.size() > 2 ? util::split(util::trim(c[2]), ',') : std::vector<std::string>();
         if (xyz.size() >= 3) {
             p.at = game::vec(strtof(xyz[0].c_str(), nullptr), strtof(xyz[1].c_str(), nullptr), strtof(xyz[2].c_str(), nullptr));
             p.coordinates = std::fabs(p.at.x) > 0.5f || std::fabs(p.at.y) > 0.5f;
