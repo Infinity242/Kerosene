@@ -91,7 +91,7 @@ def kind_of(sub):
     return "Mission"
 
 
-def chapter_of(path, mission_pos, default):
+def chapter_of(path, default):
     """The folder above missions/ when there is one (chapter01, story000...), else the default."""
     parts = [p for p in path.split("/") if p]
     for i, p in enumerate(parts):
@@ -217,7 +217,7 @@ def from_game_files(a):
     for mid in sorted(found):
         sub = sorted(found[mid])[0]
         name = names.get(mid, title_of(original[mid]))
-        chapter = chapter_of(path_of[mid], mid, a.chapter)
+        chapter = chapter_of(path_of[mid], a.chapter)
         kind = kind_of(" ".join(sorted(found[mid])))
         where = pos.get(mid) or pos.get(original[mid].lower())
         if where:
@@ -226,7 +226,8 @@ def from_game_files(a):
         else:
             coords, flags = "0|0|0", "noposition"
         note = "From the game files: %s" % clean(sub)
-        rows.append("%s|%s|%s|%s|%s||-|-|-|-|%s|%s" %
+        # id|chapter|kind|name|x|y|z|time|weather|vehicle|weapons|flags|note
+        rows.append("%s|%s|%s|%s|%s|-|-|-|%s|%s" %
                     (clean(original[mid]), clean(chapter), kind, name, coords, flags, note))
     return rows
 
