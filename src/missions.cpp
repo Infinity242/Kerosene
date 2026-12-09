@@ -20,8 +20,9 @@
 // Each is skipped when the story state already says it isn't needed, and each is confirmed by reading the state back
 // through the same natives. Restore runs the opposite: the bits set again, the node off, the content out.
 //
-// One call per frame: the game's story natives are cheap but this runs on the UI fiber, so the queue advances one step
-// per tick and the menu keeps drawing. Nothing is left half done: a whole run is a handful of calls.
+// One call every 50 ms: the game's story natives are cheap but this runs on the UI fiber, and the story flow wants a
+// frame or two to react to each change, so the queue advances a step at a time and the menu keeps drawing. Nothing is
+// left half done: a whole run is a handful of calls.
 #include "kerosene.h"
 #include "builds/storystate.h"
 
@@ -58,6 +59,8 @@ std::map<std::string, std::vector<int>> g_byTitle;  // title -> its variants, in
 
 int g_root = -1, g_mission = -1, g_titlesMenu = -1;
 int g_sel = -1;   // the mission page open
+// The state a run leaves a title in, by title, so the list row shows it whichever variant was acted on.
+std::map<std::string, std::string> g_titleState;
 std::string g_lastKey, g_lastResult;  // the last run, kept so the page can show it
 // What a replay read, per mission, so Restore puts back the bits it found rather than a guess.
 struct Read { bool done = false, hidden = false, valid = false; };
@@ -394,6 +397,7 @@ void stepOnce() {
         if (g_ms[size_t(i)].noEngine)
             after = off ? "its content is enabled again: the engine admits it on its own, and places its marker where it can"
                         : after;
+        g_titleState[g_ms[size_t(i)].title] = g_ms[size_t(i)].state;
     }
     g_lastResult = g_ms[size_t(i)].title + ": " + after;
     util::notify("%s: %s", g_ms[size_t(i)].title.c_str(), after.c_str());
@@ -419,7 +423,10 @@ int buildMenu() {
                    [first] { g_sel = first; });
             m.val([first] {
                 const Mission& s = g_ms[size_t(first)];
-                return s.noEngine ? (s.hasContent ? std::string("content") : std::string("marker")) : s.state;
+                if (s.noEngine && !s.hasContent) return std::string("marker only");
+                const auto it = g_titleState.find(s.title);
+                if (it != g_titleState.end()) return it->second;  // what a run left it as
+                return s.noEngine ? std::string("content") : std::string("not read yet");
             });
         }
     };
@@ -436,8 +443,10 @@ int buildMenu() {
             .info("Character", "Who can start it.", [i] { return g_ms[size_t(i)].character; })
             .info("Content", "The mission's content id, and the node its marker comes from.", [i] {
                 const Mission& s = g_ms[size_t(i)];
-                return (s.hasContent ? s.content.substr(0, 8) + "..." : std::string("none")) +
-                       "  /  " + (s.ownLocation ? "own location" : "hub " + s.location);
+                const std::string node = s.noEngine ? std::string("no node in the engine")
+                                        : s.ownLocation ? "own location"
+                                                        : "hub " + s.location;
+                return (s.hasContent ? s.content.substr(0, 8) + "..." : std::string("none")) + "  /  " + node;
             })
             .info("State", "What the last read of the story state said.", [i] {
                 const Mission& s = g_ms[size_t(i)];
