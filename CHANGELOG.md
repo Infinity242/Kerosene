@@ -10,54 +10,38 @@ Versions follow MAJOR.MINOR.PATCH with a tag while in development (`-alpha`, `-b
 ## Unreleased
 
 Added
-- **Mission Selector** (main menu, above Mission): the missions in `Kerosene\missions.txt`, by chapter, searchable,
-  nearest first, favourites, not done yet and recent, each with its own page. GTA VI 1.0.2.1 has no mission,
-  checkpoint or script-flow native (`docs\KNOWN-LIMITS.md`), so nothing here starts a mission; everything around one
-  is here, on calls already checked in game:
-  - **Jump to Start** goes through the menu's own landing (`teleport.cpp`): you arrive on the ground (or on the water)
-    once its collision has loaded, never under it, and the mission becomes the current one;
-  - **the current mission on the game's map**: its spot as one of the game's own blips (`engine::blips`, the calls
-    behind Visuals > Game Minimap Blips), remade if the game drops it, taken off when the mission changes or the
-    marker is switched off (EXP: a plugin-made blip on the map is the same call Game Minimap Blips uses);
-  - **Apply The Mission's Scene**: its time of day and weather (`weather.cpp`: set at once and kept), its weapon set
-    (the game's own loadouts) and its vehicle, made clear of you on the ground through the Vehicle Spawner's creation
-    path (EXP: the scene switches are the ones the menu already uses; that a mission's own scene matches the file is
-    the file's business);
-  - **the HUD line**: the current mission's name and how far it is, and one "You're at ..." when you get there
-    (switched off with Clean Recording Mode like everything else);
-  - **Set This Spot From Here**: the spot a community-placed list gets wrong, saved to `missions_fixes.txt` the way
-    Locations > Fix Last Location saves a place (no 5 km guard means the spot can be set from anywhere once);
-    **Mark Done** and favourites are kept in `missions.ini`.
-  No native is called by the list, the page or the HUD: `mission.cpp` is on the hook layer only for the vehicle
-  (a job, like the spawner) and the scene switches. The 12 shipped rows are a **starter**: each is a real place in
-  `locations.txt` (Jason's house, the casino, the prison, the raceway...), so the page works before anything is
-  extracted, but they are not the game's own missions and say so on every page.
-- **`tools\extract_missions.py`**: rebuilds `missions.txt` from your own game files (vicerpf `ls` over the archives,
-  mission folders by pattern, chapter from the folder above, names from `--names`, spots from `--positions`), or
-  writes place-anchored rows with `--from-locations data\locations.txt` when there are no game files to read. GTA VI's
-  mission archive layout isn't public yet, so `--pattern` is a documented switch rather than a guess.
-- Menu Settings > Reload Data Files reads `missions.txt` too.
-- **Missions you can play** (Mission Selector > Start Mission). The game's own story missions still can't be started
-  from a plugin in 1.0.2.1, so Kerosene runs its own: the spot, the kind and the clock come from `missions.txt`, and a
-  run plays as one of five kinds. **Eliminate** puts down the targets around the spot, **Rampage** more of them against
-  a clock, **Survive** holds the spot while they come in waves, **Delivery** takes the mission's car to a drop 350 m out,
-  and **Hit** is one hard target that shoots back. Passing pays cash through the game's own wallet code and marks the
-  mission done in `missions.ini`; failing (you go down, you leave the area, or the clock runs out) costs nothing. Either
-  way the run's own peds and car are taken out of the world, so nothing is left behind. Ten playable missions ship with
-  it, on spots that are already checked places (the prison, the casino, the raceway, the airfield, the mountain).
-  Built only from calls already in the menu: ped creation through Kerosene's own path, the game's weapon sets, its
-  combat tasks, its blips, the landing, the wallet. The objective is read once every 0.25 s on the UI fiber and the
-  opposition is created on the worker fiber, so the menu never waits on it.
+- **Mission Selector: replay Rockstar's own story missions from a finished save** (main menu, above Mission). Pick a
+  mission, choose **Replay**, and its marker comes back on the map; walk into it and the game plays that mission again,
+  cutscenes and all. **Restore** puts the story state back. The list is the game's own 103 titles, with every variant
+  and the character each one belongs to.
+
+  Why this works when a plugin "can't start a mission": a plugin can't launch a mission's own script, but it doesn't
+  have to. A finished mission is hidden by the game's own story state: the mission's content is out of the engine's
+  enabled set, its story node loses bit 0, and its completed bits (7 and 10) are set, so the story flow places no
+  marker. Putting those back with the game's own story natives makes the engine admit the mission again and place its
+  marker, and then the **game** starts the mission when you walk into it. That is what the PS5 mod
+  [gta6-mission-replay](https://github.com/PhialsBasement/gta6-mission-replay) established; this is the same path on
+  this build, with its published mission table.
+
+  The steps run in the order that matters (content, then the nodes, then the completed bits last, so the node's
+  re-queue finds the rest in place), one native per frame so the menu never waits, and each run ends by reading the
+  state back and saying what it now is. Only the steps that are needed are run, so a mission that merely lost its
+  marker takes one call.
+
+  **The five story natives are the only part that belongs to a game build.** They are in `src/builds/storystate.h`, as
+  candidates translated from the PS5 build, and the page reports itself **not ready** (and changes nothing) until they
+  are confirmed: `lab storynatives`, `storyprobe`, `storyflag` and `storycontent` do that on a real save in a few
+  minutes, and `docs\DEVELOPING.md` has the procedure. Everything else in the path is content, not addresses: story
+  keys and 16-byte content ids are the game's own hashes, so `data\missions_story.txt` is the same in every build.
+
+  Replaying changes story state and **saving keeps the change**: Restore first, or keep a save from before. 10 of the
+  103 titles have no engine node and say so; 16 missions are Jason-only or Lucia-only and say so.
 
 Developers
-- `src/missions.cpp` (new), `data/missions.txt` (new): the module, its data and the three files it writes
-  (`missions_fixes.txt`, `missions.ini`). `src/main.cpp` builds the page, loads the list at start, ticks it and draws
-  its HUD line; `src/kerosene.h` has the declarations.
-- The marker uses `engine::blips::addAt` / `setIcon` / `exists` / `remove` (`src/engine_vicehook.cpp`), the calls the
-  blip lab checked in game; nothing new was added to the engine layer for it.
-- `src/missionrun.cpp` (new) holds the run: its kinds, its clock, its pass and fail, and the clean-up. `missions.cpp`
-  has the Start Mission / Stop Mission rows, `kerosene.h` declares the module and `main.cpp` ticks and draws it beside
-  the selector. Targets cross between the fibres in one list under a mutex, so the UI fiber never reads a half-written
-  spawn.
+- `src/missions.cpp` rewritten as the replay; `data\missions_story.txt` (new) is its table and
+  `tools\make_missions_story.py` (new) rebuilds it from an updated one. `src/builds/storystate.h` (new) holds the only
+  per-build numbers, and `src/lab.cpp` gained the four commands that identify them in game.
+- A step is a native call with its arguments, the text it logs as, and whether it belongs to a Restore; the queue
+  advances one step every 50 ms from `missions::tick` on the UI fiber, so a whole replay is a handful of frames.
 
 ## 0.9.2-alpha (2026-12-07)
