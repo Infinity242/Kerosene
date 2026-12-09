@@ -36,14 +36,27 @@ inline Natives forBuild(uint32_t stamp) {
     Natives n;
     if (stamp != 1794606036u) return n;  // no table: the page says the build isn't known
     n.build = "Xbox Series 1.0.2.1";
-    // ViceHook's crossmap of the PS5 build 01.002.001 -> this build. Verified ones first; the rest are candidates.
-    n.flagRead = 0;    // PS5 03cd4ac0
-    n.nodeOn = 0;      // PS5 03cd6c10
-    n.contentOn = 0;   // PS5 04a918b0
-    n.flagClear = 0;   // PS5 03cce580
-    n.flagSet = 0;     // PS5 03cd8a00
-    n.source = "PS5 01.002.001 ids, crossmap candidates for 1.0.2.1: checked in game with `lab storynatives`, "
-               "`lab storyflag`, `lab storyid`, `lab storyprobe`, `lab storycontent`";
+    // Found, not guessed: the five handlers sit at the SAME relative addresses as on the PS5 build the reference mod
+    // documents, and OpenRage's native list for this exact build (GTA VI Xbox 1.0.2.1, 6829 natives with RVAs) names
+    // matches: rva + native id on one line.
+    //
+    //   PS5 RVA      this build  role      its label in the list
+    //   0x03CD4AC0   0x03CD4AC0  flagRead  _IS_STATE_FLAG_OF_CONTENT_LOCATION_SET  (Hash locationHash, int flag) -> BOOL
+    //   0x03CD6C10   0x03CD6C10  nodeOn    _SET_DISCOVERY_LOCATION_ENABLED
+    //   0x04A918B0   0x04A918B0  contentOn _SET_UNLOCKED_BY_GUID
+    //   0x03CCE580   0x03CCE580  flagClear _CLEAR_SCRIPT_CONTENT_STATE
+    //   0x03CD8A00   0x03CD8A00  flagSet   _SET_POI_FLAG
+    //
+    // The reader's own evidence settles the record layout the replay relies on: a bit test of a bitset at record
+    // +0x10 of the location record for the key (the PS5 notes say +0x18; +0x10 is the bitset the flag ops write).
+    // Argument counts line up with what the replay pushes: 2 for read/clear/set, 2 for node on, 3 for content on.
+    n.flagRead = 0x1F246A04BDDA99AEull;    // MISC::_IS_STATE_FLAG_OF_CONTENT_LOCATION_SET (rva 0x03CD4AC0)
+    n.nodeOn = 0x480014E54CD33903ull;      // MISC::_SET_DISCOVERY_LOCATION_ENABLED        (rva 0x03CD6C10)
+    n.contentOn = 0x7467DC6EF5A16C74ull;   // MISC::_SET_UNLOCKED_BY_GUID                  (rva 0x04A918B0)
+    n.flagClear = 0xC663AE0D5D968A80ull;   // MISC::_CLEAR_SCRIPT_CONTENT_STATE            (rva 0x03CCE580)
+    n.flagSet = 0xF7049FB4CE6EA969ull;     // MISC::_SET_POI_FLAG                          (rva 0x03CD8A00)
+    n.source = "same RVAs as PS5 01.002.001, named by OpenRage's GTA VI Xbox 1.0.2.1 native list; confirm in game "
+               "with `lab storynatives` and `lab storyprobe`";
     return n;
 }
 
