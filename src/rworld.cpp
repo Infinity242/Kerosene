@@ -103,16 +103,20 @@ bool readTable() {
     for (uint32_t i = 0; i < nb; ++i) {
         uint64_t b = 0;
         if (!readMem(buckets + uint64_t(i) * 8, &b, sizeof b) || !b) continue;
-        for (int e = 0; e < 16; ++e) {
+        // A bucket is a table of slots, not a packed list: empty slots sit between used ones, so a zero hash has to
+        // be skipped rather than treated as the end. Stopping at the first empty slot was why only three states came
+        // back out of a table that holds dozens.
+        for (int e = 0; e < 64; ++e) {
             const uint64_t at = b + uint64_t(e) * 16;
             uint32_t hash = 0, value = 0;
             char raw[4] = {0, 0, 0, 0};
             if (!readMem(at, &hash, 4) || !readMem(at + 4, raw, 4) || !readMem(at + 8, &value, 4)) break;
+            if (!hash) continue;
             // The flag byte at raw[0] is never printable, so what is left is the code itself.
             std::string c;
             for (int k = 0; k < 4; ++k)
                 if (raw[k] >= 0x20 && raw[k] <= 0x7E) c += raw[k];
-            if (!hash || c.size() < 2) continue;
+            if (c.size() < 2) continue;
             if (seen.count(hash)) continue;
             seen[hash] = c;
             Entry en;
