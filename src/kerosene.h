@@ -13,8 +13,7 @@
 //   peds.cpp       Peds: spawner, model changer, story characters (clothing is wardrobe.cpp)
 //   npc.cpp        NPC inspector (director mode)
 //   world.cpp      World, Time & Weather, Mission
-//   missions.cpp   Mission Selector: the mission list, each mission's spot, marker and scene
-//   missionrun.cpp Kerosene-run missions: objectives, opposition, a clock, pass and fail
+//   missions.cpp   Mission Selector: the game's own story missions, replay and restore
 //   freecam.cpp    Detached freecam, Ghost observer
 //   noclip.cpp     Noclip (on foot and in vehicles)
 //   firstperson.cpp First Person: the game's own first-person view (build 1.0.2.1)
@@ -206,28 +205,30 @@ namespace npc       { int buildMenu(); void tick(double now); void drawHud(); vo
 namespace weather   { void addItems(int menu); void apply(int i); bool applyName(const std::string& name); void logState(const char* tag); void snowLab(float v); void snowLevelLab(float v); void dumpTypes();
                       void backToNormal(); void reset(); void tick(double now); }
 namespace world     { int buildWorld(); int buildTime(); int buildMission(); void tick(double now); void reset(); void labArea(float r, uint32_t flags); }
-// Mission Selector (missions.cpp): the missions in missions.txt, their spots, a map marker and each one's scene.
+// Mission Selector (missions.cpp): Rockstar's own story missions, re-offered from a finished save.
+//
+// A finished mission is held off by the game's story state: its content is out of the enabled set, its story node is
+// off, and its completed bits (7 and 10) are set, so the story flow places no marker for it. Replay puts those back
+// with the game's own natives, and the mission's marker returns to the map: walk into it and the game plays the
+// mission itself, cutscenes and all. That is how the PS5 mod gta6-mission-replay does it, and the data here
+// (missions_story.txt) comes from its mission table.
+//
+// The natives are the only part that is per-build: they are called by id, and the ids are in builds/. Until a build's
+// ids are checked, the page says which ones are missing and does nothing. Nothing else in the path is an address: the
+// story keys and content ids are content hashes, and the checks read the story state back through the same natives.
 namespace missions {
 void load();
 int buildMenu();
 int menuId();
-std::string current();  // the current mission's name, empty when none
-void tick(double now);  // the marker, and the word when you arrive (UI fiber)
-void draw();            // the HUD line (UI fiber)
-void markDone(const std::string& id, bool done);  // the selector's own record, in missions.ini
+void tick(double now);      // UI fiber: the follow-up after a replay, and the map marker
+void draw();                // UI fiber: the HUD line
+// Replay: put the mission back in the story flow. Restore: undo it. Only the steps that are needed are run, and one
+// call is made per frame, so the menu keeps drawing while it works.
+void replay(const std::string& key);
+void restore(const std::string& key);
+bool busy();
+bool supported(std::string* why);   // every native this needs is in the running game
 }  // namespace missions
-// Kerosene-run missions (missionrun.cpp): the selector's Start Mission. The game's own story missions can't be
-// started in 1.0.2.1 (no script-flow native), so these are built from Kerosene's own proven calls: targets, a clock,
-// a pass and a fail. Start from the UI fiber; everything that waits for the game runs on the worker fiber.
-namespace missionrun {
-void start(const std::string& id, const std::string& name, const std::string& place, Vector3 at,
-           const std::string& kind, const std::string& vehicle, int minutes);
-void stop();
-void tick(double now);   // UI fiber, every frame
-void draw();             // UI fiber: the objective line
-bool active();
-std::string status();
-}  // namespace missionrun
 namespace freecam {
 int buildMenu();
 void tick(double now, float dt);
