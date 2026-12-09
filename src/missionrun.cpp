@@ -38,7 +38,9 @@ struct Run {
     Vector3 at{};
     double ends = 0;       // a timed objective's deadline
     double nextWave = 0;   // Survive: when the next pair arrives
+    bool armed = false;    // you've reached the spot: until then the run can't be failed, and its clock hasn't started
     int goal = 3;          // targets to put down (counted), or the clock in seconds
+    double length = 600;   // the clock, in seconds, from the mission's own time column
     int cash = 2000;
     std::string why;       // the fail line
 } g_run;
@@ -307,6 +309,26 @@ void tick(double now) {
 
     if (ENTITY::IS_ENTITY_DEAD(me)) return finish(Stage::Failed, "you went down");
     const Vector3 where = game::coords(game::mover());
+    // The landing is a job: Start Mission returns long before it finishes, and the player is still where they were.
+    // Until they've reached the spot the run is not armed: nothing fails, and the clock has not started.
+    if (!g_run.armed) {
+        if (game::dist(where, g_run.at) > kLeaveM) {
+            if (game::dist(game::coords(me), g_run.at) > 40.f) return;  // still on the way
+            g_run.armed = true;
+        } else {
+            g_run.armed = true;
+        }
+        const double travel = now - (g_run.ends - double(g_run.goal < 100 ? g_run.goal : 0) * 0.0);
+        (void)travel;
+        if (g_run.armed) {  // the clock starts on arrival, not on the press
+            const double length = g_run.kind == Kind::Survive ? double(g_run.goal) : g_run.length;
+            g_run.ends = now + length;
+            g_run.nextWave = now + 20.0;
+            if (g_run.kind == Kind::Survive) g_run.goal = int(length);
+            util::log("missionrun: armed at the spot, %s on the clock", clockText(length).c_str());
+        }
+    }
+    if (!g_run.armed) return;
     if (g_run.kind != Kind::Delivery && game::dist(where, g_run.at) > kLeaveM)
         return finish(Stage::Failed, "you left the area");
 
