@@ -47,7 +47,7 @@ void buildMenus() {
         .link("World", worldM, "Freeze traffic and peds, riot mode, clear area, density.")
         .link("Visuals", visualsM, "ESP for peds and vehicles, waypoint marker, crosshair, radar, info panel, hide from capture.")
         .link("Time & Weather", timeM, "Slow motion, time-of-day scrubber, weather.")
-        .link("Mission Selector", missionsSel, "Every mission by chapter, searchable: jump to its start, mark it on the map, set its scene.")
+        .link("Mission Selector", missionsSel, "Pick a mission and play it: Kerosene runs it, with targets, a clock, a pass and a fail.")
         .link("Mission", mission, "Force a mission fail.")
         .link("Menu Settings", settingsM, "Position, colours, hotkeys, clean recording mode, diagnostics.");
 }
@@ -119,6 +119,7 @@ void uiMain() {
             bodyguards::tick(now);
             world::tick(now);
             missions::tick(now);
+            missionrun::tick(now);
             noclip::tick(now, dt);
             freecam::tick(now, dt);
             firstperson::tick(now);
@@ -129,6 +130,7 @@ void uiMain() {
             noclip::drawHud();
             visuals::draw();
             missions::draw();
+            missionrun::draw();
             speedometer::draw();
         }
         WAIT(0);

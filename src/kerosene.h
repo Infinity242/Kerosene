@@ -14,6 +14,7 @@
 //   npc.cpp        NPC inspector (director mode)
 //   world.cpp      World, Time & Weather, Mission
 //   missions.cpp   Mission Selector: the mission list, each mission's spot, marker and scene
+//   missionrun.cpp Kerosene-run missions: objectives, opposition, a clock, pass and fail
 //   freecam.cpp    Detached freecam, Ghost observer
 //   noclip.cpp     Noclip (on foot and in vehicles)
 //   firstperson.cpp First Person: the game's own first-person view (build 1.0.2.1)
@@ -213,7 +214,20 @@ int menuId();
 std::string current();  // the current mission's name, empty when none
 void tick(double now);  // the marker, and the word when you arrive (UI fiber)
 void draw();            // the HUD line (UI fiber)
+void markDone(const std::string& id, bool done);  // the selector's own record, in missions.ini
 }  // namespace missions
+// Kerosene-run missions (missionrun.cpp): the selector's Start Mission. The game's own story missions can't be
+// started in 1.0.2.1 (no script-flow native), so these are built from Kerosene's own proven calls: targets, a clock,
+// a pass and a fail. Start from the UI fiber; everything that waits for the game runs on the worker fiber.
+namespace missionrun {
+void start(const std::string& id, const std::string& name, const std::string& place, Vector3 at,
+           const std::string& kind, const std::string& vehicle, int minutes);
+void stop();
+void tick(double now);   // UI fiber, every frame
+void draw();             // UI fiber: the objective line
+bool active();
+std::string status();
+}  // namespace missionrun
 namespace freecam {
 int buildMenu();
 void tick(double now, float dt);
