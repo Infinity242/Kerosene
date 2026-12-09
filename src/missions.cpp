@@ -303,9 +303,8 @@ bool jumpTo(int i) {
     return true;
 }
 
-// Where you stand becomes the mission's spot. fromMenu: read it as its exact place (else, with no spot yet, as the
-// centre of a search: the landing still finds the ground there).
-void setSpotHere(int i, bool fromMenu) {
+// Where you stand becomes the mission's spot, saved as that exact place (height included).
+void setSpotHere(int i) {
     if (i < 0 || i >= int(g_ms.size())) return;
     Mission& m = g_ms[size_t(i)];
     const Entity e = game::mover();
@@ -460,7 +459,7 @@ void rebuildMission(ui::Menu& m) {
     m.action("Set This Spot From Here",
              "Stand where the mission really starts, then press this: that becomes the mission's exact spot, height included, "
              "saved to missions_fixes.txt.",
-             [i] { setSpotHere(i, true); });
+             [i] { setSpotHere(i); });
     if (ms.fixed)
         m.action("Forget The Saved Spot", "Back to the position in missions.txt.", [i] { clearSpot(i); });
     m.action(isDone ? "Mark Not Done" : "Mark Done", "Kept in missions.ini. The selector doesn't read the game's own mission progress (there's no native for it).",
@@ -629,7 +628,7 @@ int buildMenu() {
         m.action("Set the Current Mission's Spot From Here",
                  "For the current mission: where you stand becomes its exact spot (missions_fixes.txt).", [] {
                      if (g_current < 0) return util::notify("No current mission: pick one first");
-                     setSpotHere(g_current, true);
+                     setSpotHere(g_current);
                  });
         m.toggle("Mission HUD", &S.hud, "A line at the top of the screen with the current mission and how far it is, and a word when you arrive.",
                  [] { saveIni(); });
