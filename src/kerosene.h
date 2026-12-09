@@ -13,6 +13,7 @@
 //   peds.cpp       Peds: spawner, model changer, story characters (clothing is wardrobe.cpp)
 //   npc.cpp        NPC inspector (director mode)
 //   world.cpp      World, Time & Weather, Mission
+//   missions.cpp   Mission Selector: the mission list, each mission's spot, marker and scene
 //   freecam.cpp    Detached freecam, Ghost observer
 //   noclip.cpp     Noclip (on foot and in vehicles)
 //   firstperson.cpp First Person: the game's own first-person view (build 1.0.2.1)
@@ -204,6 +205,15 @@ namespace npc       { int buildMenu(); void tick(double now); void drawHud(); vo
 namespace weather   { void addItems(int menu); void apply(int i); bool applyName(const std::string& name); void logState(const char* tag); void snowLab(float v); void snowLevelLab(float v); void dumpTypes();
                       void backToNormal(); void reset(); void tick(double now); }
 namespace world     { int buildWorld(); int buildTime(); int buildMission(); void tick(double now); void reset(); void labArea(float r, uint32_t flags); }
+// Mission Selector (missions.cpp): the missions in missions.txt, their spots, a map marker and each one's scene.
+namespace missions {
+void load();
+int buildMenu();
+int menuId();
+std::string current();  // the current mission's name, empty when none
+void tick(double now);  // the marker, and the word when you arrive (UI fiber)
+void draw();            // the HUD line (UI fiber)
+}  // namespace missions
 namespace freecam {
 int buildMenu();
 void tick(double now, float dt);

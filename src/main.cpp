@@ -25,6 +25,7 @@ void buildMenus() {
     const int visualsM = visuals::buildMenu();
     const int timeM = world::buildTime();
     const int mission = world::buildMission();
+    const int missionsSel = missions::buildMission();
     const int settingsM = settingsm::buildMenu();
 
     ui::get(creator).link("Saved Locations", marks, "Your named X, Y, Z bookmarks.");
@@ -46,6 +47,7 @@ void buildMenus() {
         .link("World", worldM, "Freeze traffic and peds, riot mode, clear area, density.")
         .link("Visuals", visualsM, "ESP for peds and vehicles, waypoint marker, crosshair, radar, info panel, hide from capture.")
         .link("Time & Weather", timeM, "Slow motion, time-of-day scrubber, weather.")
+        .link("Mission Selector", missionsSel, "Every mission by chapter, searchable: jump to its start, mark it on the map, set its scene.")
         .link("Mission", mission, "Force a mission fail.")
         .link("Menu Settings", settingsM, "Position, colours, hotkeys, clean recording mode, diagnostics.");
 }
@@ -66,6 +68,7 @@ void uiMain() {
     models::load();
     bookmarks::load();
     locations::load();
+    missions::load();
     buildMenus();
 
     // One log line for the start (the notification says the same, so it isn't logged a second time).
@@ -115,6 +118,7 @@ void uiMain() {
             npc::tick(now);
             bodyguards::tick(now);
             world::tick(now);
+            missions::tick(now);
             noclip::tick(now, dt);
             freecam::tick(now, dt);
             firstperson::tick(now);
@@ -124,6 +128,7 @@ void uiMain() {
             freecam::drawHud();
             noclip::drawHud();
             visuals::draw();
+            missions::draw();
             speedometer::draw();
         }
         WAIT(0);
