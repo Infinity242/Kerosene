@@ -14,6 +14,7 @@
 //   npc.cpp        NPC inspector (director mode)
 //   world.cpp      World, Time & Weather, Mission
 //   missions.cpp   Mission Selector: the game's own story missions, replay and restore
+//   rworld.cpp     Rest of World: mount the maps the game only loads for a story moment (builds/worldstates.h)
 //   freecam.cpp    Detached freecam, Ghost observer
 //   noclip.cpp     Noclip (on foot and in vehicles)
 //   firstperson.cpp First Person: the game's own first-person view (build 1.0.2.1)
@@ -207,28 +208,42 @@ namespace weather   { void addItems(int menu); void apply(int i); bool applyName
 namespace world     { int buildWorld(); int buildTime(); int buildMission(); void tick(double now); void reset(); void labArea(float r, uint32_t flags); }
 // Mission Selector (missions.cpp): Rockstar's own story missions, re-offered from a finished save.
 //
-// A finished mission is held off by the game's story state: its content is out of the enabled set, its story node is
-// off, and its completed bits (7 and 10) are set, so the story flow places no marker for it. Replay puts those back
-// with the game's own natives, and the mission's marker returns to the map: walk into it and the game plays the
-// mission itself, cutscenes and all. That is how the PS5 mod gta6-mission-replay does it, and the data here
-// (missions_story.txt) comes from its mission table.
+// A finished mission is held off by the game's story state: its content is out of the enabled set, its node is off, and
+// its completed bit is set, so the story flow places no marker for it. Replay puts those back with the game's own
+// natives, and the mission's marker returns to the map: walk into it and the game plays the mission itself, cutscenes
+// and all. That is how the PS5 mod gta6-mission-replay does it, and the data here (missions_story.txt) comes from its
+// mission table.
 //
-// The natives are the only part that is per-build: they are called by id, and the ids are in builds/. Until a build's
-// ids are checked, the page says which ones are missing and does nothing. Nothing else in the path is an address: the
-// story keys and content ids are content hashes, and the checks read the story state back through the same natives.
+// The natives are the only part that is per-build: they are called by id, and the ids are in builds/storystate.h.
+// Nothing else in the path is an address: the story keys and content ids are content hashes, and the checks read the
+// story state back through the same natives.
 namespace missions {
 void load();
 int buildMenu();
 int menuId();
-void tick(double now);      // UI fiber: the follow-up after a replay, and the map marker
-void draw();                // UI fiber: the HUD line
-// Replay: put the mission back in the story flow. Restore: undo it. Only the steps that are needed are run, and one
-// call is made per frame, so the menu keeps drawing while it works.
+void tick(double now);      // UI fiber: the deferred move to the marker after a replay
+void draw();                // UI fiber: the HUD line while a run is in progress
+// Replay: put the mission back in the story flow. Restore: undo it. Only the steps that are needed are run, one call
+// every 50 ms, so the menu keeps drawing while it works.
 void replay(const std::string& key);
 void restore(const std::string& key);
 bool busy();
 bool supported(std::string* why);   // every native this needs is in the running game
 }  // namespace missions
+// Rest of World (rworld.cpp): the maps the game only mounts while a story moment needs them - the packs the layout
+// manifest calls story000_restofworld and core_restofworld, which is where the endings that leave Leonida live. A
+// "world state" is the engine's name for one, so mounting it is a request through the game's own SCRIPT::_WORLD_STATE_*
+// natives, not an address. The states' hashes are short codes rather than hashed names, so the page reads them out of
+// the game's own table (builds/worldstates.h has the one address that needs).
+namespace rworld {
+void load();
+int buildMenu();
+void tick(double now);           // UI fiber: the poll that waits for a requested state to become active
+void refresh();                  // re-read the game's world-state table out of its memory
+bool request(uint32_t hash);     // mount it
+void release(uint32_t hash);     // let it go again
+bool supported(std::string* why);
+}  // namespace rworld
 namespace freecam {
 int buildMenu();
 void tick(double now, float dt);
