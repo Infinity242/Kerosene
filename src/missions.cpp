@@ -88,12 +88,40 @@ constexpr double kStepGap = 0.05;  // one step every 50 ms: the story flow has a
 std::wstring listPath() { return util::dataDir() + L"missions_story.txt"; }
 std::wstring configPath() { return util::dataDir() + L"missions.ini"; }
 
-// Take the player to the mission's marker once its story state is back. On by default: a replay whose marker is
-// across the map is not much use from where you were standing, and the jump is the one the page's own Jump to Start
-// makes. Kept in missions.ini, so it can be switched off and stays off.
-bool g_jumpAfterReplay = true;
+// Where to put the player once a replay's state is back. On by default, because a marker across the map is no use
+// from where you stood, but NOT on top of it:
+//
+//   * the gameplay camera takes a moment to orbit in after a teleport, and a mission started with the player already
+//     inside its trigger volume fails on its own start conditions before the camera settles (it did in game: The Cartel
+//     Heist failed while its route was being followed correctly);
+//   * the reference mod on PS5 does not move the player at all: it says "Marker active: go to the marker" and you walk
+//     in, which is how the game expects a mission to begin.
+//
+// So the jump lands you BESIDE the marker, far enough out that walking in is the ordinary trigger, and near enough
+// that it is a few seconds' walk. 0 = do not move (the reference mod's behaviour). Kept in missions.ini.
+typeof(int()) g_dummyNever;  // (kept out of the way; see g_jumpDistance)
+int g_jumpDistance = 100;     // metres out from the marker; 0 = stay where you are
 bool g_jumpThisRun = false;   // set by a replay, acted on when the run finishes
 Vector3 g_runStart{};         // where that replay's mission begins
+
+// Somewhere `metres` from the marker, on the ground, at a bearing away from it: a spot to walk in from.
+Vector3 approachPoint(const Vector3& marker, int metres) {
+    const float r = float(metres);
+    // Face the marker from the nearest of a few directions: pick the one whose ground is highest above sea level, so
+    // the approach is not in the sea or on a rooftop the game then has to drag you off.
+    Vector3 best{};
+    float bestZ = -1e9f;
+    for (int i = 0; i < 8; ++i) {
+        const float a = float(i) * 0.785398163f;  // 45 degree steps
+        const Vector3 p = game::vec(marker.x + std::cos(a) * r, marker.y + std::sin(a) * r, marker.z);
+        float z = game::groundZ(p);
+        if (z > bestZ) {
+            bestZ = z;
+            best = game::vec(p.x, p.y, z);
+        }
+    }
+    return bestZ > -1e8f ? best : marker;
+}
 
 uint32_t hex32(const std::string& s) { return uint32_t(strtoul(s.c_str(), nullptr, 16)); }
 
@@ -200,11 +228,11 @@ void load() {
     // The jump-after-replay choice, kept beside the table.
     {
         util::Ini ini;
-        if (ini.load(configPath())) g_jumpAfterReplay = ini.geti("go_to_marker", 1) != 0;
+        if (ini.load(configPath())) g_jumpDistance = ini.geti("approach_distance", 100);
+        if (g_jumpDistance < 0) g_jumpDistance = 0;
     }
-    util::log("missions: %zu story missions in %zu titles; story natives %s; go to marker %s", g_ms.size(),
-              g_titles.size(), storystate::complete(g_n) ? "complete" : "incomplete",
-              g_jumpAfterReplay ? "on" : "off");
+    util::log("missions: %zu story missions in %zu titles; story natives %s; approach %d m", g_ms.size(),
+              g_titles.size(), storystate::complete(g_n) ? "complete" : "incomplete", g_jumpDistance);
 }
 
 int menuId() { return g_root; }
@@ -319,8 +347,8 @@ void plan(int i, bool undo) {
     g_runWhy = undo ? "restoring" : m.noEngine ? "replaying (content only)" : "replaying";
     g_changed = 0;
     g_running = true;
-    // Go to the marker when this is a replay, the setting is on, and the table knows where the mission begins.
-    g_jumpThisRun = !undo && g_jumpAfterReplay && m.hasStart;
+    // Walk in from outside when this is a replay, the setting is on, and the table knows where the mission begins.
+    g_jumpThisRun = !undo && g_jumpDistance > 0 && m.hasStart;
     g_runStart = m.start;
     g_nextStep = util::now() + kStepGap;
     // What the run will do, in order, and why it is what the state asked for.
@@ -419,16 +447,22 @@ void stepOnce() {
                         : after;
         g_titleState[g_ms[size_t(i)].title] = g_ms[size_t(i)].state;
     }
-    // Go there, now that the marker's state is back: the point of a replay is to play the mission, and its marker may
-    // be across the map. The jump is the page's own Jump to Start, so it lands on the ground and can be undone.
+    // Put you down NEAR the marker, not on it, now that its state is back: walking in is how the game expects a mission
+    // to begin, and arriving inside the trigger volume makes its own start conditions fail before the camera settles.
     if (g_jumpThisRun) {
         g_jumpThisRun = false;
+        const Vector3 from = approachPoint(g_runStart, g_jumpDistance);
         teleport::Request r;
-        r.to = g_runStart;
+        r.to = from;
         r.mode = teleport::Mode::Ground;
         r.label = g_ms[size_t(i)].title + " mission marker";
-        if (teleport::go(r)) after += "; taking you there";
-        else util::log("missions: could not start the jump to %s", g_ms[size_t(i)].title.c_str());
+        if (teleport::go(r)) {
+            after += util::fmt("; put you %d m from the marker: walk in", g_jumpDistance);
+            util::log("missions: %s marker at %.1f, %.1f; approach from %.1f, %.1f, %.1f", g_ms[size_t(i)].title.c_str(),
+                      g_runStart.x, g_runStart.y, from.x, from.y, from.z);
+        } else {
+            util::log("missions: could not start the approach to %s", g_ms[size_t(i)].title.c_str());
+        }
     }
     g_lastResult = g_ms[size_t(i)].title + ": " + after;
     util::notify("%s: %s", g_ms[size_t(i)].title.c_str(), after.c_str());
@@ -547,8 +581,11 @@ int buildMenu() {
               "state can re-offer (the rest have a start point only).", [replayable] {
             return util::fmt("%d of %zu keys can be replayed", replayable, g_ms.size());
         });
-        m.info("Go to marker", "Whether a replay takes you to the mission afterwards (see Go To The Marker below).",
-               [] { return std::string(g_jumpAfterReplay ? "on" : "off"); });
+        m.info("Approach", "How far out a replay puts you from the marker, or off to walk there yourself.",
+               [] {
+                   return g_jumpDistance ? util::fmt("%d m, then walk in", g_jumpDistance)
+                                         : std::string("off (walk there yourself)");
+               });
         m.info("How it works", "A finished mission is held off by the game's own story state: its content is out of the "
               "enabled set and its node's completed bits are set. Replay puts those back with the game's own story "
               "natives, so the game places the marker again and plays the mission itself.",
@@ -560,19 +597,20 @@ int buildMenu() {
             ui::refresh();
             util::notify("%zu story missions loaded", g_ms.size());
         });
-        // The toggle edits g_jumpAfterReplay directly, so its onChange writes what was just set.
-        m.toggle("Go To The Marker", &g_jumpAfterReplay,
-                 "After a replay, take you to where the mission's marker is, on the ground, instead of leaving you where "
-                 "you stood. The same jump as Jump to Start.",
-                 [] {
-                     util::Ini ini;
-                     ini.load(configPath());
-                     ini.seti("go_to_marker", g_jumpAfterReplay ? 1 : 0);
-                     if (!ini.save(configPath(), "# Kerosene Mission Selector settings\n"))
-                         util::notify("Couldn't save missions.ini");
-                     util::notify(g_jumpAfterReplay ? "Replay will take you to the marker"
-                                                      : "Replay will leave you where you are");
-                 });
+        // How far from the marker the jump lands you. 0 = do not move at all (walk there yourself).
+        m.integer("Approach Distance", &g_jumpDistance, 0, 500, 25, "%d m",
+                  "How far from the mission's marker a replay puts you. You then walk in, which is how the game expects a "
+                  "mission to start: landing on the marker makes the mission's own start conditions fail. 0 leaves you "
+                  "where you stood.",
+                  [] {
+                      util::Ini ini;
+                      ini.load(configPath());
+                      ini.seti("approach_distance", g_jumpDistance);
+                      if (!ini.save(configPath(), "# Kerosene Mission Selector settings\n"))
+                          util::notify("Couldn't save missions.ini");
+                      util::notify(g_jumpDistance ? "Replay will walk you in from %d m" : "Replay leaves you where you are",
+                                   g_jumpDistance);
+                  });
         m.info("Coverage", "Every title in the table, and how each one is re-offered. Node: its story node (and the hub "
               "that carries its marker). Content: no node in the engine, so its content alone. Marker only: neither, so "
               "there is nothing to re-offer and Jump to Start takes you to where it begins.",
