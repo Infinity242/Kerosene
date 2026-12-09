@@ -92,7 +92,13 @@ bool readTable() {
         g_table = util::fmt("table 0x%llX: %u buckets, not a hash table", obj, nb);
         return false;
     }
-    // Each non-null bucket holds 16-byte entries; a slot with no printable code is not one of ours.
+    // Each non-null bucket holds 16-byte entries:
+    //     +0  the hash
+    //     +4  one flag byte, then the state's 3-character code
+    //     +8  a value or a pointer
+    // In the raw data those read "82 4E 5F 53", "84 4E 5F 43", "84 4C 4F 43" - a 0x82/0x84 flag byte and then
+    // "N_S", "N_C", "LOC". The code was being read at +12, which is the high half of the entry's pointer: those
+    // pointers are 0x2130xxxxxx, so the byte there is always 0x21 ('!') and every row came out as punctuation.
     std::map<uint32_t, std::string> seen;
     for (uint32_t i = 0; i < nb; ++i) {
         uint64_t b = 0;
@@ -100,16 +106,14 @@ bool readTable() {
         for (int e = 0; e < 16; ++e) {
             const uint64_t at = b + uint64_t(e) * 16;
             uint32_t hash = 0, value = 0;
-            char code[4] = {0, 0, 0, 0};
-            if (!readMem(at, &hash, 4) || !readMem(at + 8, &value, 4) || !readMem(at + 12, code, 3)) break;
-            bool printed = false;
-            for (int k = 0; k < 3; ++k)
-                if (code[k] >= 0x20 && code[k] <= 0x7E) printed = true;
-            if (!hash || !printed) continue;
-            if (seen.count(hash)) continue;
+            char raw[4] = {0, 0, 0, 0};
+            if (!readMem(at, &hash, 4) || !readMem(at + 4, raw, 4) || !readMem(at + 8, &value, 4)) break;
+            // The flag byte at raw[0] is never printable, so what is left is the code itself.
             std::string c;
-            for (int k = 0; k < 3; ++k)
-                if (code[k] >= 0x20 && code[k] <= 0x7E) c += code[k];
+            for (int k = 0; k < 4; ++k)
+                if (raw[k] >= 0x20 && raw[k] <= 0x7E) c += raw[k];
+            if (!hash || c.size() < 2) continue;
+            if (seen.count(hash)) continue;
             seen[hash] = c;
             Entry en;
             en.hash = hash;
