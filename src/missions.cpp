@@ -57,6 +57,9 @@ std::map<std::string, std::vector<int>> g_byTitle;  // title -> its variants, in
 int g_root = -1, g_mission = -1, g_titlesMenu = -1;
 int g_sel = -1;   // the mission page open
 std::string g_lastKey, g_lastResult;  // the last run, kept so the page can show it
+// What a replay read, per mission, so Restore puts back the bits it found rather than a guess.
+struct Read { bool done = false, hidden = false, valid = false; };
+std::map<std::string, Read> g_runs;
 
 storystate::Natives g_n;
 
@@ -257,9 +260,13 @@ void plan(int i, bool undo) {
         if (hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
         if (done) pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
     } else {
-        // Only the bits a replay cleared are set again: setting bit 10 on a mission that was never hidden would hide it.
-        if (done) pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
-        if (hidden) pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
+        // Restore puts back exactly what it found: the bits this mission had set when its replay was planned, or, for a
+        // mission whose replay happened before this page was opened, both of them (a finished mission is both).
+        const auto it = g_runs.find(m.key);
+        const bool wasDone = it != g_runs.end() && it->second.valid ? it->second.done : done;
+        const bool wasHidden = it != g_runs.end() && it->second.valid ? it->second.hidden : hidden;
+        if (wasDone) pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
+        if (wasHidden) pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
         if (!m.ownLocation) {
             Step hub;
             hub.kind = Step::Kind::NodeOff;
@@ -276,6 +283,14 @@ void plan(int i, bool undo) {
     if (g_queue.empty()) {
         g_lastResult = m.title + (undo ? ": nothing was changed, so there is nothing to restore" : ": already re-offered");
         return;
+    }
+    // What this run read, kept so Restore sets back exactly the bits the read said were set (and no others).
+    if (!undo) {
+        Read r;
+        r.done = done;
+        r.hidden = hidden;
+        r.valid = true;
+        g_runs[m.key] = r;
     }
     g_runTitle = m.title;
     g_runWhy = undo ? "restoring" : "replaying";
