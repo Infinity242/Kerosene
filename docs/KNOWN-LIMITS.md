@@ -14,8 +14,12 @@ marked **N/A**, and say what to use instead.
   the game's own story natives, which are the only part of the path that belongs to one build: `src/builds/storystate.h`
   holds candidates translated from the PS5 build, and `lab storynatives`, `storyprobe` and `storycontent` confirm or
   replace them in game. Until they are confirmed the page says **not yet** and changes nothing. `docs\DEVELOPING.md`
-  has the five-minute procedure. Also: 10 of the 103 titles have no engine node (no marker to re-place), and 16
-  missions are Jason-only or Lucia-only.
+  has the five-minute procedure.
+- Not every title replays the same way, because the game's story table doesn't hold every mission alike. 93 titles
+  are re-offered by their story node, 8 by their content alone (the engine has no node for them, so whether a marker
+  appears is the game's to decide), and 2 (Randy's Wish List, Take Out Kitty Litter) have neither a node nor content,
+  so their page offers Jump to Start to where the mission begins. 16 missions are Jason-only or Lucia-only. The
+  selector states the coverage on its own page, and each title's row says which way it is re-offered.
 - Replaying a mission changes the game's story state, and **saving keeps the change**. Use Restore on the mission's
   page before you save, or keep a save from before you replayed. Restore puts the completed bits, the node and the
   content back; the game remembers what it has placed until it reloads, which a reload cleans up.

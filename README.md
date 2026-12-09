@@ -75,8 +75,9 @@ ViceHook loaded twice) made every action happen twice before 0.9.1: two cars per
   Every teleport lands you on the ground (or the water), never under it
 - **Mission Selector:** **replay Rockstar's own story missions from a finished save.** Pick a mission, choose Replay,
   and its marker comes back on the map: walk into it and the game plays that mission again, cutscenes and all, because
-  the replay puts back the story state the game itself uses to hide a finished mission. Restore undoes it. Every title
-  of the 103 in the game is listed, with every variant, and the page says which are Jason's and which Lucia's. The
+  the replay puts back the story state the game itself uses to hide a finished mission. Restore undoes it. **All 103
+  titles of the game are listed**, with every variant (132 story keys), the character each belongs to, and how each
+  one is re-offered: 93 by their story node, 8 by their content alone, and 2 by Jump to Start to where they begin. The
   story table ships with Kerosene (`missions_story.txt`); only five of the game's story natives are needed, and they
   are identified per build (see `docs/KNOWN-LIMITS.md` for where that stands)
 - Custom themes (`themes\*.ini`), keyboard and Xbox / PlayStation pads
