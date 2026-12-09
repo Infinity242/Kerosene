@@ -1,28 +1,46 @@
 // Kerosene - Mission Selector: replay Rockstar's own story missions from a finished save.
 //
-// The problem, and the way round it
+// THE PROBLEM, AND THE WAY ROUND IT
 // A mission you've finished is held off by the game's story state, not by a missing native:
 //   * its content has been taken out of the game's enabled-content set, so the engine's admission job no longer admits
 //     it and nothing places its location;
-//   * its story node's flag word has bit 0 clear (the story may not offer it) and bit 7 (completed) or bit 10
-//     (hidden) set, so the story flow places no marker for it.
+//   * its story node has bit 0 clear (the story may not offer it) and a completed bit set, so the story flow places no
+//     marker for it.
 // Put those back and the mission's marker returns to the map: walk into it and the game plays the mission itself,
-// cutscenes, dialogue and all. That is exactly what the PS5 mod gta6-mission-replay does, and this is the same path
-// on this build: five of the game's own story natives, called by id, with the story state read back after each step.
+// cutscenes, dialogue and all. That is what the PS5 mod gta6-mission-replay does, and this is the same path on this
+// build: five of the game's own story natives, called by id.
 //
 // Nothing here is an address. A mission's story key and its 16-byte content id are hashes the game looks up in its own
 // tables, so the table in data\missions_story.txt is the same on every build. The only per-build part is the five
 // native ids (src/builds/storystate.h).
 //
-// The steps, in the order that matters (content first, nodes next, the completed bits last, so the node's re-queue
-// finds everything else already in place):
-//   content on  ->  the marker's node on  ->  bit 10 clear  ->  bit 7 clear
-// Each is skipped when the story state already says it isn't needed, and each is confirmed by reading the state back
-// through the same natives. Restore runs the opposite: the bits set again, the node off, the content out.
+// THE STEPS
+//   a mission the table marks `live` (finished on the save the table was built from): ONE step, clear bit 7.
+//   a mission it does not:  content on  ->  node on  ->  hub node on  ->  bit 7 clear.
+// Restore runs the opposite: the bits set again, the node off, the content out.
 //
-// One call every 50 ms: the game's story natives are cheap but this runs on the UI fiber, and the story flow wants a
-// frame or two to react to each change, so the queue advances a step at a time and the menu keeps drawing. Nothing is
-// left half done: a whole run is a handful of calls.
+// THREE THINGS THIS FILE LEARNED THE HARD WAY, all of them from testing on a real 100% save:
+//
+// 1. THE CLEAR MUST HAPPEN ONCE. 03cce580 (_CLEAR_SCRIPT_CONTENT_STATE) clears the bit AND re-queues the node in the
+//    story flow. Calling it for bit 7 and again for bit 10 queues the mission twice, and a mission queued twice starts
+//    and then loses its own route following: in game, The Cartel Heist started and failed the player for going the wrong
+//    way on a route it never gave. So there is exactly one clear, plus a second only for a mission that is genuinely
+//    both completed and hidden.
+//
+// 2. WHICH BIT: bit 7, not bit 10. On a finished save bit 7 (completed) is set on nearly every mission while bit 10
+//    (hidden) is set on a handful, and the reference mod's own recorded step list for The Cartel Heist is a single
+//    03cce580(e9816d77,7).
+//
+// 3. THE FLAG READER IS ADVISORY. _IS_STATE_FLAG_OF_CONTENT_LOCATION_SET is the one native in the set that nobody has
+//    adjudicated, and in game it reported "bit 7 clear" for The Cartel Heist on a 100% save, where the mission is
+//    certainly completed. Planning from that read skipped the only step that mattered, so the clear is now issued
+//    unconditionally (clearing a clear bit costs nothing) and the read is used for the log and the page only.
+//
+// NOT FIXED: The Cartel Heist still fails on its route after starting. One clear, one step, no teleport, matching the
+// reference mod's recorded steps exactly, and it still fails. HANDOVER.md says where to look next.
+//
+// One call every 50 ms: the story natives are cheap but this runs on the UI fiber, and the story flow wants a frame or
+// two to react to each change, so the queue advances a step at a time and the menu keeps drawing.
 #include "kerosene.h"
 #include "builds/storystate.h"
 
@@ -86,6 +104,45 @@ double g_nextStep = 0;
 constexpr double kStepGap = 0.05;  // one step every 50 ms: the story flow has a frame or two to react
 
 std::wstring listPath() { return util::dataDir() + L"missions_story.txt"; }
+std::wstring configPath() { return util::dataDir() + L"missions.ini"; }
+
+// WHERE TO PUT THE PLAYER AFTER A REPLAY
+// Off by default (0). That is what the reference mod does on PS5: it says "Marker active: go to the marker" and
+// nothing else, and every difference from it so far has been ours, not the game's. Set a distance with Approach
+// Distance on the page to be put that far out from the marker and walk the rest of the way in.
+//
+// Two reasons not to land ON the marker: the gameplay camera takes a moment to orbit in after a teleport, and a mission
+// started with the player already inside its trigger volume can fail on its own start conditions before the camera
+// settles.
+int g_jumpDistance = 0;       // metres out from the marker; 0 = stay where you are
+bool g_jumpThisRun = false;   // set by a replay, acted on when the run finishes
+bool g_jumpPending = false;   // armed, waiting for the marker to settle
+bool g_jumpDone = false;      // moved, waiting to report
+Vector3 g_runStart{};         // where that replay's mission begins
+double g_jumpAt = 0;
+// After the last flag clear, the story flow has to re-queue the node and place the location state. The reference mod
+// waits for the marker there; this waits too, before moving the player. Without the wait the player arrives and the
+// mission triggers while its own start is still being set up.
+constexpr double kSettleSeconds = 3.0;
+
+// Somewhere `metres` from the marker, on the ground, at a bearing away from it: a spot to walk in from.
+Vector3 approachPoint(const Vector3& marker, int metres) {
+    const float r = float(metres);
+    // Try eight bearings and keep the one whose ground is highest: that keeps the approach out of the sea and off a
+    // rooftop the game would then have to drag you off.
+    Vector3 best{};
+    float bestZ = -1e9f;
+    for (int i = 0; i < 8; ++i) {
+        const float a = float(i) * 0.785398163f;  // 45 degree steps
+        const Vector3 p = game::vec(marker.x + std::cos(a) * r, marker.y + std::sin(a) * r, marker.z);
+        float z = 0.f;
+        if (game::groundZ(p, &z) && z > bestZ) {  // (Vector3, float*) -> bool; a spot with no ground is skipped
+            bestZ = z;
+            best = game::vec(p.x, p.y, z);
+        }
+    }
+    return bestZ > -1e8f ? best : marker;
+}
 
 uint32_t hex32(const std::string& s) { return uint32_t(strtoul(s.c_str(), nullptr, 16)); }
 
@@ -108,8 +165,8 @@ bool hasFlags(const std::string& flags, const char* what) {
 }
 
 // ---- calling the story natives ----------------------------------------------------------------
-// Everything goes through nativeInit / nativePush64 / nativeCall on the UI fiber, which is a script fiber, so these
-// are safe here. A call is skipped and reported when its id is still a candidate (0) or the game hasn't got it.
+// Everything goes through nativeInit / nativePush64 / nativeCall on the UI fiber, which is a script fiber, so these are
+// safe here. A call is skipped when its id is 0 or the game hasn't got it.
 uint64_t call2(uint64_t id, uint64_t a, uint64_t b) {
     if (!id || !game::nativeOk(id)) return 0;
     nativeInit(id);
@@ -128,7 +185,8 @@ uint64_t call3(uint64_t id, uint64_t a, uint64_t b, uint64_t c) {
     return r ? r[0] : 0;
 }
 
-// One bit of a mission node's flag word, as the flag-read native reports it. False: the bit can't be read (no id).
+// One bit of a mission node's flags, as the flag-read native reports it. False: the bit can't be read (no id).
+// ADVISORY ONLY - see note 3 at the top of the file.
 bool readFlag(uint32_t key, uint32_t bit, bool* set) {
     if (!g_n.flagRead || !game::nativeOk(g_n.flagRead)) return false;
     const uint64_t v = call2(g_n.flagRead, key, bit);
@@ -189,8 +247,14 @@ void load() {
         g_byTitle[m.title].push_back(int(g_ms.size()));
         g_ms.push_back(m);
     }
-    util::log("missions: %zu story missions in %zu titles; story natives %s", g_ms.size(), g_titles.size(),
-              storystate::complete(g_n) ? "complete" : "incomplete");
+    // The approach choice, kept beside the table.
+    {
+        util::Ini ini;
+        if (ini.load(configPath())) g_jumpDistance = ini.geti("approach_distance", 0);
+        if (g_jumpDistance < 0) g_jumpDistance = 0;
+    }
+    util::log("missions: %zu story missions in %zu titles; story natives %s; approach %d m", g_ms.size(),
+              g_titles.size(), storystate::complete(g_n) ? "complete" : "incomplete", g_jumpDistance);
 }
 
 int menuId() { return g_root; }
@@ -208,7 +272,6 @@ bool supported(std::string* why) {
 }
 
 // ---- the steps a mission needs, from the state it is in -------------------------------------------
-// A step is included only when the state says it is needed, so a mission that only lost its marker gets one call.
 static void pushStep(Step::Kind kind, const Mission& m, uint32_t bit, bool on, const std::string& text, bool undo = false) {
     Step s;
     s.kind = kind;
@@ -226,14 +289,14 @@ void setState(int i, const std::string& s) {
     if (i >= 0 && i < int(g_ms.size())) g_ms[size_t(i)].state = s;
 }
 
-// Reads what it can and adds the steps that are still missing. Replay: undo = false. Restore: undo = true.
+// Replay: undo = false. Restore: undo = true.
 void plan(int i, bool undo) {
     if (i < 0 || i >= int(g_ms.size())) return;
     const Mission& m = g_ms[size_t(i)];
     g_queue.clear();
-    // A title the engine's story table has no node for is re-offered by its content alone: the admission job then
-    // admits it by content, and whether a marker appears is the game's to decide. Only a mission with neither a node
-    // nor content has nothing in the story state to change.
+    // A title the engine's story table has no node for is re-offered by its content alone: the admission job then admits
+    // it by content, and whether a marker appears is the game's to decide. Only a mission with neither a node nor content
+    // has nothing in the story state to change.
     if (m.noEngine && !m.hasContent) {
         g_lastKey = m.key;
         g_lastResult = m.title + ": the story state has nothing to re-offer (no node and no content): use Jump to Start";
@@ -245,37 +308,43 @@ void plan(int i, bool undo) {
         g_lastResult = m.title + ": " + why;
         return;
     }
+    // Advisory: see note 3 at the top of the file. `known` is false only when the reader itself is missing, and even
+    // then the plan goes ahead - a run that can't read the state can still put it back.
     bool hidden = false, done = false;
     const bool known = readFlag(m.keyHash, kBitHidden, &hidden) && readFlag(m.keyHash, kBitDone, &done);
-    if (!known) {
-        g_lastKey = m.key;
-        g_lastResult = m.title + ": the story state could not be read (the native ids are still candidates)";
-        return;
-    }
     const uint32_t loc = hex32(m.location);
     const bool hasNode = !m.noEngine && m.keyHash != 0;
+    // A mission the save FINISHED needs one thing only: its completed bit cleared. Its content is still in the enabled
+    // set and its node (and the hub that carries its marker) are still on - that is why the marker is what went away and
+    // nothing else. Touching them anyway is worse than useless: _SET_DISCOVERY_LOCATION_ENABLED on a node that is
+    // already on resets its location state, and the reference mod's recorded replay for The Cartel Heist is a single
+    // 03cce580(e9816d77,7) - one call, because on that save the content was enabled and the hub was on.
+    // The table's `live` flag says the mission was finished on the save that table was built from.
+    const bool finished = m.live;
     if (!undo) {
-        // Content first, then the nodes the marker comes from, then the completed bits, so the re-queue finds the rest.
-        if (m.hasContent) pushStep(Step::Kind::ContentOn, m, 0, true, "content on");
-        if (hasNode) pushStep(Step::Kind::NodeOn, m, 0, true, "node on");
-        if (hasNode && !m.ownLocation) {
-            Step hub;
-            hub.kind = Step::Kind::NodeOn;
-            hub.key = loc;
-            hub.on = true;
-            hub.text = "hub node on";
-            g_queue.push_back(hub);
+        if (!finished) {
+            // Never finished on this table's save: whatever is missing has to be put back. Content first, then the nodes
+            // the marker comes from, so the completed clear at the end finds everything else already in place.
+            if (m.hasContent) pushStep(Step::Kind::ContentOn, m, 0, true, "content on");
+            if (hasNode) pushStep(Step::Kind::NodeOn, m, 0, true, "node on");
+            if (hasNode && !m.ownLocation) {
+                Step hub;
+                hub.kind = Step::Kind::NodeOn;
+                hub.key = loc;
+                hub.on = true;
+                hub.text = "hub node on";
+                g_queue.push_back(hub);
+            }
         }
+        // ONE clear - see note 1 at the top of the file. Bit 7 always (a finished mission always has it), bit 10 only
+        // when the read says it is set, which is the one case a second clear cannot be avoided.
+        pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
         if (hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
-        if (done) pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
     } else {
-        // Restore puts back exactly what it found: the bits this mission had set when its replay was planned, or, for a
-        // mission whose replay happened before this page was opened, both of them (a finished mission is both).
-        const auto it = g_runs.find(m.key);
-        const bool wasDone = it != g_runs.end() && it->second.valid ? it->second.done : done;
-        const bool wasHidden = it != g_runs.end() && it->second.valid ? it->second.hidden : hidden;
-        if (wasDone) pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
-        if (wasHidden) pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
+        // Restore puts a finished mission back the way a finished mission is: completed and hidden, its node off and its
+        // content out. Symmetric with the replay above, so nothing a replay cleared is left cleared.
+        pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
+        pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
         if (hasNode && !m.ownLocation) {
             Step hub;
             hub.kind = Step::Kind::NodeOff;
@@ -293,33 +362,36 @@ void plan(int i, bool undo) {
         g_lastResult = m.title + (undo ? ": nothing was changed, so there is nothing to restore" : ": already re-offered");
         return;
     }
-    // What this run read, kept so Restore sets back exactly the bits the read said were set (and no others).
+    // What this run read, kept so Restore sets back what was there when the replay was planned.
     if (!undo) {
         Read r;
         r.done = done;
         r.hidden = hidden;
-        r.valid = true;
+        r.valid = known;
         g_runs[m.key] = r;
     }
     g_runTitle = m.title;
     g_runWhy = undo ? "restoring" : m.noEngine ? "replaying (content only)" : "replaying";
     g_changed = 0;
     g_running = true;
+    // Walk in from outside when this is a replay, the setting is on, and the table knows where the mission begins.
+    g_jumpThisRun = !undo && g_jumpDistance > 0 && m.hasStart;
+    g_runStart = m.start;
     g_nextStep = util::now() + kStepGap;
-    // What the run will do, in order, and why it is what the state asked for.
+    // What the run will do, in order, and what the (advisory) read said.
     std::string all;
     for (const Step& s : g_queue) all += (all.empty() ? "" : ", ") + s.text;
-    util::log("missions: %s %s: %s (state read: bit 7 %s, bit 10 %s)", g_runTitle.c_str(), g_runWhy.c_str(), all.c_str(),
-              done ? "set" : "clear", hidden ? "set" : "clear");
+    util::log("missions: %s %s: %s (the read said bit 7 %s, bit 10 %s; bit 7 goes either way)",
+              g_runTitle.c_str(), g_runWhy.c_str(), all.c_str(),
+              known ? (done ? "set" : "clear") : "unreadable", known ? (hidden ? "set" : "clear") : "unreadable");
 }
 
 void replay(const std::string& key) { plan(findKey(util::lower(key)), false); }
 void restore(const std::string& key) { plan(findKey(util::lower(key)), true); }
 
 // Which variant of a title this save finished. A title has up to six keys (Dubious Provenance), and each is its own
-// story record: replaying the wrong one re-offers a mission the save never reached. The read decides when it can (the
-// one whose completed bit is set is the one played); when several are or none is, the table's own 'live' flag ranks
-// them, and a Jason-only or Lucia-only variant is only chosen for that character.
+// story record: replaying the wrong one re-offers a mission the save never reached. The read decides when it can; when it
+// can't, the table's own 'live' flag ranks them, and a title usable by either character scores a little higher.
 int pickVariant(const std::string& title) {
     const auto it = g_byTitle.find(title);
     if (it == g_byTitle.end() || it->second.empty()) return -1;
@@ -377,13 +449,16 @@ void stepOnce() {
         break;
     }
     ++g_changed;
-    util::log("missions: %s -> %s (%d of %zu)", g_runTitle.c_str(), s.text.c_str(), g_changed,
-              g_changed + int(g_queue.size()));
+    // g_changed counts the steps done, so the total is the done count plus what is still queued. Putting the two
+    // straight into printf's argument list with a mismatched pair prints nonsense (it did, in game).
+    const int doneCount = g_changed;
+    const int total = g_changed + int(g_queue.size());
+    util::log("missions: %s -> %s (%d of %d)", g_runTitle.c_str(), s.text.c_str(), doneCount, total);
     if (!g_queue.empty()) {
         g_nextStep = util::now() + kStepGap;
         return;
     }
-    // Done: read the state back and say what it now is.
+    // Done: read the state back and say what it now is (advisory, but worth showing).
     g_running = false;
     const int i = findKey(g_lastKey);
     if (i < 0) return;
@@ -398,6 +473,18 @@ void stepOnce() {
             after = off ? "its content is enabled again: the engine admits it on its own, and places its marker where it can"
                         : after;
         g_titleState[g_ms[size_t(i)].title] = g_ms[size_t(i)].state;
+    }
+    // The move is NOT made here: the story flow needs a moment to re-queue the node and place the location state. Arm it
+    // and let tick() make it once the state has settled.
+    if (g_jumpThisRun) {
+        g_jumpThisRun = false;
+        if (g_jumpDistance > 0 && g_runStart.x != 0.f) {
+            g_jumpPending = true;
+            g_jumpAt = util::now() + kSettleSeconds;
+            after += util::fmt("; moving you to %d m out once the marker settles", g_jumpDistance);
+            util::log("missions: %s: marker at %.1f, %.1f; the move follows in %.0f s", g_ms[size_t(i)].title.c_str(),
+                      g_runStart.x, g_runStart.y, kSettleSeconds);
+        }
     }
     g_lastResult = g_ms[size_t(i)].title + ": " + after;
     util::notify("%s: %s", g_ms[size_t(i)].title.c_str(), after.c_str());
@@ -416,17 +503,23 @@ int buildMenu() {
             const int first = v.empty() ? -1 : v.front();
             if (first < 0) continue;
             const Mission& ms = g_ms[size_t(first)];
+            // A title's route is its seed's business, not its first row's: a title with one variant the engine has no
+            // node for and another it does (Hidden Charges, Ocean Beach, Overnight Charges, Car Service, The End of the
+            // Road) is re-offered by node like any other. Reading only the first variant called five of them "content
+            // only" and drew nothing for them.
+            const bool anyNode = std::any_of(v.begin(), v.end(), [](int i) { return !g_ms[size_t(i)].noEngine; });
+            const bool anyContent = std::any_of(v.begin(), v.end(), [](int i) { return g_ms[size_t(i)].hasContent; });
             m.link(t, g_mission,
-                   ms.noEngine ? (ms.hasContent ? "No story node in the engine: re-offered by its content alone."
-                                                : "Nothing in the story state to re-offer: Jump to Start takes you to where it begins.")
-                               : "Pick Replay and its marker comes back on the map.",
+                   anyNode ? "Pick Replay and its marker comes back on the map."
+                           : anyContent ? "No story node in the engine: re-offered by its content alone."
+                                        : "Nothing in the story state to re-offer: Jump to Start takes you to where it begins.",
                    [first] { g_sel = first; });
-            m.val([first] {
+            m.val([first, anyNode, anyContent] {
                 const Mission& s = g_ms[size_t(first)];
-                if (s.noEngine && !s.hasContent) return std::string("marker only");
+                if (!anyNode && !anyContent) return std::string("marker only");
                 const auto it = g_titleState.find(s.title);
                 if (it != g_titleState.end()) return it->second;  // what a run left it as
-                return s.noEngine ? std::string("content") : std::string("not read yet");
+                return anyNode ? std::string("not read yet") : std::string("content");
             });
         }
     };
@@ -452,26 +545,26 @@ int buildMenu() {
                 const Mission& s = g_ms[size_t(i)];
                 return s.state.empty() ? std::string("not read yet") : s.state;
             });
-        const bool noEngine = ms.noEngine, running = g_running;
         const bool markerOnly = ms.noEngine && !ms.hasContent;  // nothing in the story state to re-offer
+        const bool running = g_running;
         m.action("Replay This Mission",
-                 "Puts it back in the story flow: its content in the enabled set, its node on, and its completed bits cleared. "
-                 "Then its marker is on the map: go to it and the game plays the mission itself, as Rockstar made it.",
+                 "Puts it back in the story flow: its completed bit cleared, and its content and nodes re-enabled when it "
+                 "never had them. Then its marker is on the map: go to it and the game plays the mission itself.",
                  [i] {
                      // A title with several variants: act on the one this save finished.
                      const int pick = pickVariant(g_ms[size_t(i)].title);
                      replay(g_ms[size_t(pick >= 0 ? pick : i)].key);
                  });
         if (markerOnly || running) m.na();
-        m.action("Restore", "Undoes a replay for this mission: its completed bits, node and content go back as they were. "
-                 "Use it (and save) before you want the story left alone.",
+        m.action("Restore", "Undoes a replay for this mission: the completed bits, the node and the content go back as "
+                 "they were. Use it (and save) before you want the story left alone.",
                  [i] {
                      const int pick = pickVariant(g_ms[size_t(i)].title);
                      restore(g_ms[size_t(pick >= 0 ? pick : i)].key);
                  });
         if (markerOnly || running) m.na();
-        // Every title ends up somewhere: a title the story state can't re-offer still has a start position, so you can
-        // go to where it began (the game's own replay menu is where the mission itself is started then).
+        // Every title ends up somewhere: a title the story state can't re-offer still has a start position, so you can go
+        // to where it began.
         if (ms.hasStart) {
             const bool hasPos = ms.hasStart;
             m.action("Jump to Start", markerOnly
@@ -490,7 +583,7 @@ int buildMenu() {
             m.action("Jump to Start", "This one has no start position in the table.", {}).na();
         }
         if (g_running)
-            m.info("Working", "One step per frame; the menu keeps drawing.", [] { return g_runTitle + " (" + g_runWhy + ")"; });
+            m.info("Working", "One step every 50 ms; the menu keeps drawing.", [] { return g_runTitle + " (" + g_runWhy + ")"; });
         if (!g_lastResult.empty())
             m.info("Last result", "What the last replay or restore did.", [] { return g_lastResult; });
     };
@@ -510,9 +603,14 @@ int buildMenu() {
               "state can re-offer (the rest have a start point only).", [replayable] {
             return util::fmt("%d of %zu keys can be replayed", replayable, g_ms.size());
         });
+        m.info("Approach", "How far out a replay puts you from the marker, or off to walk there yourself.",
+               [] {
+                   return g_jumpDistance ? util::fmt("%d m, then walk in", g_jumpDistance)
+                                         : std::string("off (walk there yourself)");
+               });
         m.info("How it works", "A finished mission is held off by the game's own story state: its content is out of the "
-              "enabled set and its node's completed bits are set. Replay puts those back with the game's own story "
-              "natives, so the game places the marker again and plays the mission itself.",
+              "enabled set and its completed bit is set. Replay puts those back with the game's own story natives, so the "
+              "game places the marker again and plays the mission itself.",
               [] { return g_running ? g_runTitle : std::string(); });
         if (!g_lastResult.empty())
             m.info("Last result", "", [] { return g_lastResult; });
@@ -521,17 +619,31 @@ int buildMenu() {
             ui::refresh();
             util::notify("%zu story missions loaded", g_ms.size());
         });
-        m.info("Saving", "Replaying changes the story state, and saving keeps it: use Restore first, or keep a save from "
-              "before the replay.", [] { return std::string(); });
+        // How far from the marker the jump lands you. 0 = do not move at all (walk there yourself).
+        m.integer("Approach Distance", &g_jumpDistance, 0, 500, 25, "%d m",
+                  "How far from the mission's marker a replay puts you. You then walk in, which is how the game expects a "
+                  "mission to start. 0 leaves you where you stood, which is what the reference mod does.",
+                  [] {
+                      util::Ini ini;
+                      ini.load(configPath());
+                      ini.seti("approach_distance", g_jumpDistance);
+                      if (!ini.save(configPath(), "# Kerosene Mission Selector settings\n"))
+                          util::notify("Couldn't save missions.ini");
+                      util::notify(g_jumpDistance ? "Replay will walk you in from %d m" : "Replay leaves you where you are",
+                                   g_jumpDistance);
+                  });
         m.info("Coverage", "Every title in the table, and how each one is re-offered. Node: its story node (and the hub "
               "that carries its marker). Content: no node in the engine, so its content alone. Marker only: neither, so "
               "there is nothing to re-offer and Jump to Start takes you to where it begins.",
               [] {
+                  // Counted per title, over all its variants: one variant with a node makes the title a node replay.
                   int node = 0, content = 0, none = 0;
                   for (const std::string& t : g_titles) {
-                      const Mission& m = g_ms[size_t(g_byTitle.at(t).front())];
-                      if (!m.noEngine) ++node;
-                      else if (m.hasContent) ++content;
+                      const std::vector<int>& v = g_byTitle.at(t);
+                      const bool anyNode = std::any_of(v.begin(), v.end(), [](int i) { return !g_ms[size_t(i)].noEngine; });
+                      const bool anyContent = std::any_of(v.begin(), v.end(), [](int i) { return g_ms[size_t(i)].hasContent; });
+                      if (anyNode) ++node;
+                      else if (anyContent) ++content;
                       else ++none;
                   }
                   return util::fmt("%zu titles: %d by node, %d by content, %d marker only", g_titles.size(), node, content, none);
@@ -543,13 +655,49 @@ int buildMenu() {
 
 void tick(double now) {
     if (g_running && now >= g_nextStep) stepOnce();
+
+    // The move the last replay armed, once the marker has had time to settle. It also waits for the player to be in the
+    // world: a teleport before the ped exists does nothing.
+    if (g_jumpPending && now >= g_jumpAt && !g_running) {
+        g_jumpPending = false;
+        const int i = findKey(g_lastKey);
+        const std::string title = i >= 0 ? g_ms[size_t(i)].title : std::string("the mission");
+        if (!game::me().valid()) {  // not in the world yet: try again shortly
+            g_jumpPending = true;
+            g_jumpAt = now + 1.0;
+            return;
+        }
+        const Vector3 from = approachPoint(g_runStart, g_jumpDistance);
+        teleport::Request r;
+        r.to = from;
+        r.mode = teleport::Mode::Ground;
+        // Face the marker on arrival, so walking in is a straight line and the gameplay camera is already pointing where
+        // the player is going. GTA's heading is atan2(-dx, dy) from where you stand (peds.cpp faces a ped at the player
+        // with heading(me) + pi), so this points at the marker from the approach point.
+        const float dx = g_runStart.x - from.x, dy = g_runStart.y - from.y;
+        if (dx != 0.f || dy != 0.f) {
+            r.heading = true;
+            r.headingRad = std::atan2(-dx, dy);
+        }
+        r.label = title + " mission marker";
+        if (teleport::go(r)) {
+            g_jumpDone = true;
+            util::log("missions: %s: moving you to %.1f, %.1f, %.1f (%d m from the marker at %.1f, %.1f)",
+                      title.c_str(), from.x, from.y, from.z, g_jumpDistance, g_runStart.x, g_runStart.y);
+            util::notify("At %s: walk to the marker", title.c_str());
+        } else {
+            util::log("missions: %s: could not start the move", title.c_str());
+        }
+        ui::refresh();
+    }
 }
 
 // The HUD only speaks while a replay is running: the mission's marker is the game's own, so there is nothing to draw
 // once it is back.
 void draw() {
     if (!g_running || ui::hidden()) return;
-    const std::string line = g_runTitle + "   " + g_runWhy + util::fmt("   %d of %zu steps", g_changed, g_changed + int(g_queue.size()));
+    const int total = g_changed + int(g_queue.size());
+    const std::string line = g_runTitle + "   " + g_runWhy + util::fmt("   %d of %d steps", g_changed, total);
     const float size = 0.0165f;
     const float w = std::min(0.66f, float(util::utf8Len(line)) * size * 0.56f / ui::winAspect() + ui::PX(26));
     const float x = 0.5f - w * 0.5f, y = 0.020f, h = ui::PY(30);
