@@ -73,13 +73,12 @@ ViceHook loaded twice) made every action happen twice before 0.9.1: two cars per
   weather type of the game (set at once and kept), rain, wind and snow (EXP), Speedometer, Visuals and Game Minimap Blips
 - **World:** Clear Area, freeze traffic, riots, teleport bookmarks, 1,414 named Locations, 1,424 scenario animations.
   Every teleport lands you on the ground (or the water), never under it
-- **Mission Selector:** every mission from `missions.txt` by chapter, searchable, nearest first, favourites and
-  what's not done yet. **Start Mission plays it**: you land at the spot and Kerosene runs the mission itself, in one
-  of five kinds (Eliminate, Rampage, Survive, Delivery, Hit), with targets, a clock, a pass, a fail and a cash
-  reward, and its own targets are cleaned up when it ends. Ten playable missions ship with it. Also there: Jump to
-  Start (just the landing), the mission marked on the game's own map, and the scene (its time of day, weather, weapon
-  set and vehicle). The game's own story missions still can't be started from a plugin in 1.0.2.1 (see
-  `docs/KNOWN-LIMITS.md`)
+- **Mission Selector:** **replay Rockstar's own story missions from a finished save.** Pick a mission, choose Replay,
+  and its marker comes back on the map: walk into it and the game plays that mission again, cutscenes and all, because
+  the replay puts back the story state the game itself uses to hide a finished mission. Restore undoes it. Every title
+  of the 103 in the game is listed, with every variant, and the page says which are Jason's and which Lucia's. The
+  story table ships with Kerosene (`missions_story.txt`); only five of the game's story natives are needed, and they
+  are identified per build (see `docs/KNOWN-LIMITS.md` for where that stands)
 - Custom themes (`themes\*.ini`), keyboard and Xbox / PlayStation pads
 
 Every feature, with its status, is in [docs/FEATURES.md](docs/FEATURES.md).
@@ -141,9 +140,10 @@ marked **N/A**, and say what to use instead. The full list, with the reasons, is
 - Aborting a mission or skipping a checkpoint directly, hiding the game's own HUD, revealing the map.
 - Cash is EXP, for game build 1.0.2.1 only, wallet up to $20,000; Set BuckMe is greyed out. See [research/cash/NOTES.md](research/cash/NOTES.md).
 - Vehicle Spawner > Placement > On the Road is EXP (the game's road nodes, not yet checked in game); Beside You is the default.
-- Starting one of the game's own story missions, or skipping its checkpoints: there's no mission, checkpoint or
-  script-flow native, and a plugin's script runs inside the program that ticked it, so a mission's own program can't be
-  launched. Mission Selector's Start Mission runs Kerosene's own missions instead (see `docs/KNOWN-LIMITS.md`).
+- Mission Selector: the story natives that re-offer a mission are identified per game build, and on 1.0.2.1 they are
+  still candidates (`src/builds/storystate.h`), so the page says "not yet" until `lab storynatives` confirms them. Also:
+  replaying changes the story state and saving keeps it, so Restore (or a save from before) is what leaves the story
+  alone, and skipping a mission's checkpoints directly is still N/A.
 - World: Clear Area works; Spare Story Missions and the game's own `CLEAR_AREA` flags aren't confirmed in game, and densities, Peds Flee, No Random Police and Gravity are EXP.
 - Bodyguards: police outfits can't be guards (the game turns them on you when you're wanted). See [research/bodyguards/POLICE.md](research/bodyguards/POLICE.md).
 - larp only: larp can stop with "GPU device removed"; the fix is the NVIDIA driver setting 0x001abc0f. larp's own first person (F7) and Kerosene's First Person (F12 there) are two ways to one view: use one. See [research/larp/NOTES.md](research/larp/NOTES.md).

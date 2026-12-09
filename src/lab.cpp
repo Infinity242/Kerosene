@@ -41,6 +41,11 @@
 //                        of half-size R m (default 300) around you, STEP m apart (default 25), on fog map HASH (0x..., decimal
 //                        or a name). 0, world, leonida and MAP_WORLD cleared nothing.
 //   fowreset HASH        RESET_MINIMAP_FOW on HASH (fogs that map again, including what you explored)
+//   storynatives [KEY]   Mission Replay: log the story-state native ids this build has, what each returns for KEY (default
+//                        e9816d77, The Cartel Heist), and which of the five flag read / node on / content on / flag clear /
+//                        flag set the running game knows (src/builds/storystate.h). `storyflag BIT` reads one bit of KEY
+//                        through the flag-read native, `storyid NAME ID` calls any candidate id raw with KEY and a bit, and
+//                        `storyprobe KEY` tries the five candidates in order to find which is which. Worker fiber only.
 //   Minimap blips research (research\map\BLIPS.md): can a plugin put the radar's peds and vehicles on the game's own minimap?
 //   blip TARGET [STYLE] [P2] [P3]  BLIP_ADD_FOR_ENTITY on TARGET: ped / veh (the nearest), me, $ped or A:B; or BLIP_ADD_FOR_COORDS
 //                        for here / ahead (25 m in front). STYLE is the blip hash (0x..., decimal or a name, joaat); P2 / P3 are the
@@ -63,6 +68,7 @@
 //   bg spawn N | bg state | bg dismiss | bg enemy [N] [armed] | bg jump M   bodyguards (see the bg branch below)
 //   bg trace [on|off]        log each guard's fight every 2 s (bg fight: our target, the game's target, firing, in that fight)
 #include "kerosene.h"
+#include "builds/storystate.h"  // lab storynatives / storyflag / storyprobe / storycontent: the Mission Replay natives
 
 #ifndef _WIN32
 namespace lab { void tick(double) {} }  // the simulator has no window, input or files to watch
@@ -610,6 +616,74 @@ void run(const std::vector<std::string>& lines) {
                 util::log("lab: vmod %s %08X -> %016llX %016llX", arg(1).c_str(), item, (unsigned long long)r[0], (unsigned long long)r[1]);
                 WAIT(500);
                 report("after");
+            }
+        } else if (cmd == "storynatives" || cmd == "storyflag" || cmd == "storyid" || cmd == "storyprobe" || cmd == "storycontent") {
+            // Mission Replay's story-state natives: which exist, and what they say. Nothing here changes story state
+            // except storyprobe's flag clear / set pair, which is called on the mission's own bits and put back.
+            storystate::Natives n = storystate::forBuild(getGameVersion());
+            const uint32_t def = 0xe9816d77u;  // The Cartel Heist
+            const uint32_t key = cmd == "storyid" && !arg(3).empty() ? uint32_t(parseU64(arg(3)))
+                               : uint32_t(parseU64(arg(1).empty() ? std::to_string(def) : arg(1)));
+            if (cmd == "storynatives") {
+                util::log("lab: story natives for build %u (%s): %s", getGameVersion(), n.build[0] ? n.build : "unknown build", n.source);
+                struct Row { const char* name; uint64_t id; };
+                const Row rows[5] = {{"flagRead", n.flagRead}, {"nodeOn", n.nodeOn}, {"contentOn", n.contentOn},
+                                     {"flagClear", n.flagClear}, {"flagSet", n.flagSet}};
+                for (const Row& r : rows)
+                    util::log("lab: story   %-10s %016llX %s", r.name, (unsigned long long)r.id,
+                              !r.id ? "not identified" : game::nativeOk(r.id) ? "in the game" : "NOT in the game");
+                if (n.flagRead) {
+                    for (uint32_t bit : {0u, 7u, 10u}) {
+                        const uint64_t v = vh::invoke<uint64_t>(n.flagRead, key, bit);
+                        util::log("lab: story   flag %08X bit %2u = %llu", key, bit, (unsigned long long)(v & 1));
+                    }
+                }
+                util::log("lab: story   complete: %s", storystate::complete(n) ? "yes" : "no");
+            } else if (cmd == "storyflag") {
+                const uint32_t bit = uint32_t(parseU64(arg(2)));
+                const uint64_t v = n.flagRead ? vh::invoke<uint64_t>(n.flagRead, key, bit) : 0;
+                util::log("lab: storyflag %08X bit %u -> %llu (id %016llX %s)", key, bit, (unsigned long long)v,
+                          (unsigned long long)n.flagRead, n.flagRead ? "" : "not identified");
+            } else if (cmd == "storyprobe") {
+                // The five candidates, called with (KEY, bit) and with (KEY, 1): a flag read returns 0 or 1 and leaves
+                // the state alone, so it can be told from the setters by reading the bit before and after.
+                util::log("lab: storyprobe %08X: reading bits 0, 7, 10 first", key);
+                uint64_t before[3] = {};
+                if (n.flagRead)
+                    for (int i = 0, bits[3] = {0, 7, 10}; i < 3; ++i) before[i] = vh::invoke<uint64_t>(n.flagRead, key, uint32_t(bits[i]));
+                util::log("lab: storyprobe before: bit0 %llu bit7 %llu bit10 %llu", (unsigned long long)before[0],
+                          (unsigned long long)before[1], (unsigned long long)before[2]);
+                struct Row { const char* name; uint64_t id; };
+                const Row rows[5] = {{"flagRead", n.flagRead}, {"nodeOn", n.nodeOn}, {"contentOn", n.contentOn},
+                                     {"flagClear", n.flagClear}, {"flagSet", n.flagSet}};
+                for (const Row& r : rows) {
+                    if (!r.id) { util::log("lab: storyprobe %-10s not identified", r.name); continue; }
+                    if (!game::nativeOk(r.id)) { util::log("lab: storyprobe %-10s %016llX NOT in the game", r.name, (unsigned long long)r.id); continue; }
+                    const uint64_t a = vh::invoke<uint64_t>(r.id, key, uint64_t(0));    // (key, 0)
+                    const uint64_t b = vh::invoke<uint64_t>(r.id, key, uint64_t(7));    // (key, 7)
+                    util::log("lab: storyprobe %-10s %016llX (key,0) -> %llu, (key,7) -> %llu", r.name,
+                              (unsigned long long)r.id, (unsigned long long)a, (unsigned long long)b);
+                }
+                if (n.flagRead) {
+                    uint64_t after[3] = {};
+                    for (int i = 0, bits[3] = {0, 7, 10}; i < 3; ++i) after[i] = vh::invoke<uint64_t>(n.flagRead, key, uint32_t(bits[i]));
+                    util::log("lab: storyprobe after: bit0 %llu bit7 %llu bit10 %llu (any change is a setter, not a read)",
+                              (unsigned long long)after[0], (unsigned long long)after[1], (unsigned long long)after[2]);
+                }
+            } else if (cmd == "storycontent") {
+                // storycontent ID [0|1]: the content native on a 16-byte id, as two cells
+                uint64_t lo = 0, hi = 0;
+                if (arg(1).size() == 32) {
+                    for (int i = 0; i < 16; ++i) {
+                        const uint8_t b = uint8_t(strtoul(arg(1).substr(size_t(i) * 2, 2).c_str(), nullptr, 16));
+                        if (i < 8) lo |= uint64_t(b) << (i * 8);
+                        else hi |= uint64_t(b) << ((i - 8) * 8);
+                    }
+                }
+                const uint64_t on = arg(2).empty() ? 1 : parseU64(arg(2));
+                const uint64_t r = n.contentOn ? vh::invoke<uint64_t>(n.contentOn, lo, hi, on) : 0;
+                util::log("lab: storycontent %s on %llu -> %llu (id %016llX %s)", arg(1).c_str(), (unsigned long long)on,
+                          (unsigned long long)r, (unsigned long long)n.contentOn, n.contentOn ? "" : "not identified");
             }
         } else if (cmd == "native") {
             // native 0xID args...: raw native call. me = player ped, veh = your vehicle (2 cells each), $r = the last result, &N = zeroed 256-byte buffer N, -N / 0xN / N = one cell

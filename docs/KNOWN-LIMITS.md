@@ -8,15 +8,17 @@ marked **N/A**, and say what to use instead.
 - Ped clothing components (outfit variants work for any ped).
 - Playing a single animation clip (1,424 scenario animations work).
 - Aborting a mission or skipping a checkpoint directly (Force Mission Fail runs the game's own fail screen).
-- Starting one of the game's own story missions from a plugin. No mission, checkpoint or script-flow native has been
-  identified in GTA VI 1.0.2.1, and a plugin's script runs inside the program that ticked it, so a mission's own
-  program (its script, its locals, its state) can't be launched from outside. Mission Selector's **Start Mission runs
-  Kerosene's own missions** instead: a spot and a kind become a playable Eliminate / Rampage / Survive / Delivery / Hit
-  with targets, a clock, a pass and a fail, built from calls checked in game (ped creation, combat tasks, blips, the
-  landing, the wallet). They are Kerosene's, not Rockstar's: no cutscenes, no dialogue, no story state, and passing one
-  doesn't move the game's story forward. The run is simple by design: the targets come at you and you put them down,
-  hold a spot, or drive to a drop, and nothing scripts the world around it. The list's spots and scenes come from
-  `missions.txt`, so they're as good as the rows you or `tools\extract_missions.py` put there.
+- Mission Selector's story natives are still candidates on 1.0.2.1. A plugin can't launch a mission's own script (its
+  program, its locals, its state), so a replay works the other way round: it puts back the story state the game itself
+  uses to hide a finished mission, and the **game** then places the marker and plays the mission. That needs five of
+  the game's own story natives, which are the only part of the path that belongs to one build: `src/builds/storystate.h`
+  holds candidates translated from the PS5 build, and `lab storynatives`, `storyprobe` and `storycontent` confirm or
+  replace them in game. Until they are confirmed the page says **not yet** and changes nothing. `docs\DEVELOPING.md`
+  has the five-minute procedure. Also: 10 of the 103 titles have no engine node (no marker to re-place), and 16
+  missions are Jason-only or Lucia-only.
+- Replaying a mission changes the game's story state, and **saving keeps the change**. Use Restore on the mission's
+  page before you save, or keep a save from before you replayed. Restore puts the completed bits, the node and the
+  content back; the game remembers what it has placed until it reloads, which a reload cleans up.
 - Hiding the game's own HUD (Clean Recording Mode hides everything Kerosene draws).
 - Wardrobe: since 0.9.2 pieces come off and go on in place (build 1.0.2.1; other builds still respawn the character,
   which can move you to the story character's safe house). A hairstyle, hair colour, tattoo, makeup or nails can't be
