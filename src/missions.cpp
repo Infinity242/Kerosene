@@ -455,21 +455,17 @@ void stepOnce() {
                         : after;
         g_titleState[g_ms[size_t(i)].title] = g_ms[size_t(i)].state;
     }
-    // Put you down NEAR the marker, not on it, now that its state is back: walking in is how the game expects a mission
-    // to begin, and arriving inside the trigger volume makes its own start conditions fail before the camera settles.
+    // The move is NOT made here. The story flow needs a moment to re-queue the node and place the location state; the
+    // reference mod waits for the marker there, and arriving sooner starts the mission while its own start is still being
+    // set up. So arm the jump and let tick() make it once the state has settled.
     if (g_jumpThisRun) {
         g_jumpThisRun = false;
-        const Vector3 from = approachPoint(g_runStart, g_jumpDistance);
-        teleport::Request r;
-        r.to = from;
-        r.mode = teleport::Mode::Ground;
-        r.label = g_ms[size_t(i)].title + " mission marker";
-        if (teleport::go(r)) {
-            after += util::fmt("; put you %d m from the marker: walk in", g_jumpDistance);
-            util::log("missions: %s marker at %.1f, %.1f; approach from %.1f, %.1f, %.1f", g_ms[size_t(i)].title.c_str(),
-                      g_runStart.x, g_runStart.y, from.x, from.y, from.z);
-        } else {
-            util::log("missions: could not start the approach to %s", g_ms[size_t(i)].title.c_str());
+        if (g_jumpDistance > 0 && g_runStart.x != 0.f) {
+            g_jumpPending = true;
+            g_jumpAt = util::now() + kSettleSeconds;
+            after += util::fmt("; moving you to %d m out once the marker settles", g_jumpDistance);
+            util::log("missions: %s: marker at %.1f, %.1f; the move follows in %.0f s", g_ms[size_t(i)].title.c_str(),
+                      g_runStart.x, g_runStart.y, kSettleSeconds);
         }
     }
     g_lastResult = g_ms[size_t(i)].title + ": " + after;
@@ -642,6 +638,33 @@ int buildMenu() {
 
 void tick(double now) {
     if (g_running && now >= g_nextStep) stepOnce();
+
+    // The move the last replay armed, once the marker has had time to settle. It also waits for the player to be in the
+    // world: a teleport before the ped exists does nothing.
+    if (g_jumpPending && now >= g_jumpAt && !g_running) {
+        g_jumpPending = false;
+        const int i = findKey(g_lastKey);
+        const std::string title = i >= 0 ? g_ms[size_t(i)].title : std::string("the mission");
+        if (!game::me().valid()) {  // not in the world yet: try again shortly
+            g_jumpPending = true;
+            g_jumpAt = now + 1.0;
+            return;
+        }
+        const Vector3 from = approachPoint(g_runStart, g_jumpDistance);
+        teleport::Request r;
+        r.to = from;
+        r.mode = teleport::Mode::Ground;
+        r.label = title + " mission marker";
+        if (teleport::go(r)) {
+            g_jumpDone = true;
+            util::log("missions: %s: moving you to %.1f, %.1f, %.1f (%d m from the marker at %.1f, %.1f)",
+                      title.c_str(), from.x, from.y, from.z, g_jumpDistance, g_runStart.x, g_runStart.y);
+            util::notify("At %s: walk to the marker", title.c_str());
+        } else {
+            util::log("missions: %s: could not start the move", title.c_str());
+        }
+        ui::refresh();
+    }
 }
 
 // The HUD only speaks while a replay is running: the mission's marker is the game's own, so there is nothing to draw
