@@ -235,9 +235,12 @@ void plan(int i, bool undo) {
     if (i < 0 || i >= int(g_ms.size())) return;
     const Mission& m = g_ms[size_t(i)];
     g_queue.clear();
-    if (m.noEngine) {
+    // A title the engine's story table has no node for is re-offered by its content alone: the admission job then
+    // admits it by content, and whether a marker appears is the game's to decide. Only a mission with neither a node
+    // nor content has nothing in the story state to change.
+    if (m.noEngine && !m.hasContent) {
         g_lastKey = m.key;
-        g_lastResult = m.title + ": the engine has no node for it, so it can't be re-offered";
+        g_lastResult = m.title + ": the story state has nothing to re-offer (no node and no content): use Jump to Start";
         return;
     }
     std::string why;
@@ -302,7 +305,7 @@ void plan(int i, bool undo) {
         g_runs[m.key] = r;
     }
     g_runTitle = m.title;
-    g_runWhy = undo ? "restoring" : "replaying";
+    g_runWhy = undo ? "restoring" : m.noEngine ? "replaying (content only)" : "replaying";
     g_changed = 0;
     g_running = true;
     g_nextStep = util::now() + kStepGap;
@@ -394,6 +397,9 @@ void stepOnce() {
         setState(i, off ? "re-offered" : done ? "completed" : "hidden");
         after = off ? "its marker is back on the map: go to it, and the game plays the mission"
                     : (done ? "still marked completed" : "still hidden");
+        if (g_ms[size_t(i)].noEngine)
+            after = off ? "its content is enabled again: the engine admits it on its own, and places its marker where it can"
+                        : after;
     }
     g_lastResult = g_ms[size_t(i)].title + ": " + after;
     util::notify("%s: %s", g_ms[size_t(i)].title.c_str(), after.c_str());
