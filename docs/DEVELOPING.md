@@ -9,6 +9,9 @@ How Kerosene is built and where its data comes from. For install and use, see th
 | `vehicles.txt`, `peds.txt` | `category|model name` (optional `|0xKEY`). Missing files fall back to a built-in copy. A vehicle's optional 4th column is a version: `name=Police Lowline;presets=0x25A217E7,...` (the game's presets, the next one each spawn; `research/vehicles/NOTES.md`) |
 | `vehicles_captured.txt` | vehicles added with Add Current Vehicle to List: `Captured|model|0xKEY|preset=0x...;items=0x...,...;kind=police` (0.9.2; older ones may still be at the end of `vehicles.txt`) |
 | `bookmarks.txt` | `name|x|y|z|heading` |
+| `missions.txt` | Mission Selector's list: `id|chapter|kind|name|x|y|z|time|weather|vehicle|weapons|flags|note` (`0 0 0` or flags `noposition`: no spot yet; `time` HH:MM; `weather` a type `weather.cpp` knows; `vehicle` a model name; `weapons` Basic / Gunslinger / Heavy / Stealth or 0-3). `tools/extract_missions.py` rebuilds it from your game files, or writes place-anchored rows with `--from-locations data\locations.txt` |
+| `missions_fixes.txt` | exact mission spots saved with Mission Selector > Set This Spot From Here: `id|x|y|z` |
+| `missions.ini` | Mission Selector's own state: favourites (`fav.<id>`), what's done (`done.<id>`), `recent`, `last`, and the `hud` / `marker` switches |
 | `loadouts.txt` | your loadouts: `name|weapon hash,weapon hash,...` (hex), written by Weapons > Loadouts |
 | `scenarios.txt` | `Label|0xHASH` for NPC scenarios |
 | `settings.ini` | menu position, colours, hotkeys (`menu_key`, `clean_key`, `ghost_key`, `noclip_key`, `first_person_key`), First Person in vehicles (`first_person_vehicles`), Christmas snow on / off (`snow`), noclip speed and transparency, the selected theme (`theme_file`), speedometer (`speedo_*`), Visuals (`vis_*`), experimental lock, and the freecam camera hash once found |
@@ -28,6 +31,8 @@ python tools\extract_models.py "D:\path\to\your GTA VI folder" --out "%LOCALAPPD
 ```
 
 Then *Menu Settings > Reload Data Files* (or restart).
+
+Mission Selector's list comes the same way, from the mission folders: `python tools\extract_missions.py "D:\path\to\your GTA VI folder" --out data`. Its `--pattern`, `--names` and `--positions` options are described at the top of the script; without positions every row has no spot until you save one in game.
 
 ## How it's organised
 

@@ -8,6 +8,11 @@ marked **N/A**, and say what to use instead.
 - Ped clothing components (outfit variants work for any ped).
 - Playing a single animation clip (1,424 scenario animations work).
 - Aborting a mission or skipping a checkpoint directly (Force Mission Fail runs the game's own fail screen).
+- Starting a mission from a plugin (Mission Selector). No mission, checkpoint or script-flow native has been identified
+  in GTA VI 1.0.2.1, so the page lists the missions, takes you to one (landing on the ground through `teleport.cpp`),
+  marks it on the map, sets its scene (time, weather, weapon set, vehicle) and reads you its spot and distance: the
+  mission's own start, its checkpoints and its progress are the game's. `missions.txt` is plain text, so the list is
+  as good as the entries you or `tools\extract_missions.py` put in it.
 - Hiding the game's own HUD (Clean Recording Mode hides everything Kerosene draws).
 - Wardrobe: since 0.9.2 pieces come off and go on in place (build 1.0.2.1; other builds still respawn the character,
   which can move you to the story character's safe house). A hairstyle, hair colour, tattoo, makeup or nails can't be
