@@ -286,13 +286,13 @@ void plan(int i, bool undo) {
         g_lastResult = m.title + ": " + why;
         return;
     }
+    // The flag read is ADVISORY. It reported "bit 7 clear, bit 10 clear" for The Cartel Heist on a 100% save, where
+    // the mission is certainly completed, and planning from it skipped the only step that re-arms a finished mission:
+    // the marker was turned on but the mission stayed marked done, which is how it starts and then refuses to be played.
+    // So the bits are cleared unconditionally (clearing a clear bit costs nothing), and the read is used for the log and
+    // the page only. `known` is false only when the reader itself is missing.
     bool hidden = false, done = false;
     const bool known = readFlag(m.keyHash, kBitHidden, &hidden) && readFlag(m.keyHash, kBitDone, &done);
-    if (!known) {
-        g_lastKey = m.key;
-        g_lastResult = m.title + ": the story state could not be read (the native ids are still candidates)";
-        return;
-    }
     const uint32_t loc = hex32(m.location);
     const bool hasNode = !m.noEngine && m.keyHash != 0;
     if (!undo) {
@@ -307,16 +307,15 @@ void plan(int i, bool undo) {
             hub.text = "hub node on";
             g_queue.push_back(hub);
         }
-        if (hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
-        if (done) pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
+        // Last, and unconditional: these are what hold a finished mission shut. The re-queue in the clear is what puts
+        // the mission back in the story flow, so it has to see the content and nodes already in place (hence last).
+        pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
+        pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
     } else {
-        // Restore puts back exactly what it found: the bits this mission had set when its replay was planned, or, for a
-        // mission whose replay happened before this page was opened, both of them (a finished mission is both).
-        const auto it = g_runs.find(m.key);
-        const bool wasDone = it != g_runs.end() && it->second.valid ? it->second.done : done;
-        const bool wasHidden = it != g_runs.end() && it->second.valid ? it->second.hidden : hidden;
-        if (wasDone) pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
-        if (wasHidden) pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
+        // Restore puts a finished mission back the way a finished mission is: completed and hidden, its node off and its
+        // content out. Symmetric with the replay above, so nothing a replay cleared is left cleared.
+        pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
+        pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
         if (hasNode && !m.ownLocation) {
             Step hub;
             hub.kind = Step::Kind::NodeOff;
@@ -353,8 +352,9 @@ void plan(int i, bool undo) {
     // What the run will do, in order, and why it is what the state asked for.
     std::string all;
     for (const Step& s : g_queue) all += (all.empty() ? "" : ", ") + s.text;
-    util::log("missions: %s %s: %s (state read: bit 7 %s, bit 10 %s)", g_runTitle.c_str(), g_runWhy.c_str(), all.c_str(),
-              done ? "set" : "clear", hidden ? "set" : "clear");
+    util::log("missions: %s %s: %s (the read said bit 7 %s, bit 10 %s; both are cleared either way)",
+              g_runTitle.c_str(), g_runWhy.c_str(), all.c_str(),
+              known ? (done ? "set" : "clear") : "unreadable", known ? (hidden ? "set" : "clear") : "unreadable");
 }
 
 void replay(const std::string& key) { plan(findKey(util::lower(key)), false); }
