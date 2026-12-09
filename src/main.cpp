@@ -25,7 +25,7 @@ void buildMenus() {
     const int visualsM = visuals::buildMenu();
     const int timeM = world::buildTime();
     const int mission = world::buildMission();
-    const int missionsSel = missions::buildMission();
+    const int missionsSel = missions::buildMenu();
     const int settingsM = settingsm::buildMenu();
 
     ui::get(creator).link("Saved Locations", marks, "Your named X, Y, Z bookmarks.");

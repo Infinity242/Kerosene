@@ -42,7 +42,8 @@ inline Natives forBuild(uint32_t stamp) {
     n.contentOn = 0;   // PS5 04a918b0
     n.flagClear = 0;   // PS5 03cce580
     n.flagSet = 0;     // PS5 03cd8a00
-    n.source = "PS5 01.002.001 ids, crossmap candidates for 1.0.2.1: checked in game with lab sflag / scontent / snode";
+    n.source = "PS5 01.002.001 ids, crossmap candidates for 1.0.2.1: checked in game with `lab storynatives`, "
+               "`lab storyflag`, `lab storyid`, `lab storyprobe`, `lab storycontent`";
     return n;
 }
 
