@@ -92,42 +92,67 @@ bool readTable() {
         g_table = util::fmt("table 0x%llX: %u buckets, not a hash table", obj, nb);
         return false;
     }
-    // Each non-null bucket holds 16-byte entries:
-    //     +0  the hash
-    //     +4  one flag byte, then the state's 3-character code
-    //     +8  a value or a pointer
-    // In the raw data those read "82 4E 5F 53", "84 4E 5F 43", "84 4C 4F 43" - a 0x82/0x84 flag byte and then
-    // "N_S", "N_C", "LOC". The code was being read at +12, which is the high half of the entry's pointer: those
-    // pointers are 0x2130xxxxxx, so the byte there is always 0x21 ('!') and every row came out as punctuation.
+    // Each non-null bucket is a slot table, not a packed list. A bucket dumped out of the running game reads:
+    //
+    //     +0x00 .. +0x6F   zero (the bucket's own header, unused for a small table)
+    //     +0x70            16 control bytes: 0x2C = slot in use, 0x80 = empty
+    //     +0x80            16 slots of 16 bytes
+    //
+    // and a slot is: the hash at +0, one flag byte then the state's 3-character code at +4, and a value or pointer
+    // at +8. In the raw data the codes read "82 4E 5F 53" (flag 0x82, then "N_S") and "84 4C 4F 43" (flag 0x84,
+    // then "LOC").
+    //
+    // The header before the slots is not a fixed size - the earlier table on this same build had its entries at +0 -
+    // so the slots are FOUND rather than assumed: every 16-byte offset in the bucket is tried, and a slot is taken
+    // when its code bytes look like a code. Then the game itself decides which candidates are real, because
+    // _WORLD_STATE_IS_VALID is a lookup and costs nothing to ask. A false positive cannot survive that, which is what
+    // makes this robust to a layout nobody has documented.
+    const bool canCheck = g_n.isValid && game::nativeOk(g_n.isValid);
     std::map<uint32_t, std::string> seen;
+    std::map<uint32_t, uint32_t> values;
+    int candidates = 0, rejected = 0;
     for (uint32_t i = 0; i < nb; ++i) {
         uint64_t b = 0;
         if (!readMem(buckets + uint64_t(i) * 8, &b, sizeof b) || !b) continue;
-        // A bucket is a table of slots, not a packed list: empty slots sit between used ones, so a zero hash has to
-        // be skipped rather than treated as the end. Stopping at the first empty slot was why only three states came
-        // back out of a table that holds dozens.
-        for (int e = 0; e < 64; ++e) {
-            const uint64_t at = b + uint64_t(e) * 16;
+        uint8_t raw[0x200];
+        if (!readMem(b, raw, sizeof raw)) continue;
+        for (size_t off = 0; off + 16 <= sizeof raw; off += 16) {
             uint32_t hash = 0, value = 0;
-            char raw[4] = {0, 0, 0, 0};
-            if (!readMem(at, &hash, 4) || !readMem(at + 4, raw, 4) || !readMem(at + 8, &value, 4)) break;
-            if (!hash) continue;
-            // The flag byte at raw[0] is never printable, so what is left is the code itself.
-            std::string c;
-            for (int k = 0; k < 4; ++k)
-                if (raw[k] >= 0x20 && raw[k] <= 0x7E) c += raw[k];
-            if (c.size() < 2) continue;
-            if (seen.count(hash)) continue;
-            seen[hash] = c;
-            Entry en;
-            en.hash = hash;
-            en.code = c;
-            en.value = value;
-            en.state = g_state.count(hash) ? g_state[hash] : std::string();
-            g_entries.push_back(en);
+            memcpy(&hash, raw + off, 4);
+            memcpy(&value, raw + off + 8, 4);
+            if (!hash || seen.count(hash)) continue;
+            // The code: bytes +5..+7 must all look like a code character, and +4 is the flag byte.
+            const uint8_t* c = raw + off + 4;
+            int letters = 0;
+            for (int k = 1; k < 4; ++k)
+                if ((c[k] >= '0' && c[k] <= '9') || (c[k] >= 'A' && c[k] <= 'Z') || (c[k] >= 'a' && c[k] <= 'z') ||
+                    c[k] == '_')
+                    ++letters;
+            if (letters < 2) continue;
+            ++candidates;
+            // The game says whether it has this one. Without the native, keep it (the page then says unverified).
+            if (canCheck && !vh::invoke<BOOL>(g_n.isValid, hash)) {
+                ++rejected;
+                continue;
+            }
+            std::string code;
+            for (int k = 1; k < 4; ++k)
+                if (c[k] >= 0x20 && c[k] <= 0x7E) code += char(c[k]);
+            seen[hash] = code;
+            values[hash] = value;
         }
     }
-    g_table = util::fmt("table 0x%llX: %u buckets, %u states", obj, nb, g_entries.size());
+    for (const auto& kv : seen) {
+        Entry en;
+        en.hash = kv.first;
+        en.code = kv.second;
+        en.value = values[kv.first];
+        en.state = g_state.count(kv.first) ? g_state[kv.first] : std::string();
+        g_entries.push_back(en);
+    }
+    std::sort(g_entries.begin(), g_entries.end(), [](const Entry& a, const Entry& b) { return a.code < b.code; });
+    g_table = util::fmt("table 0x%llX: %u buckets, %d found, %zu confirmed by the game", obj, nb, candidates,
+                        g_entries.size());
     return !g_entries.empty();
 }
 
