@@ -303,14 +303,15 @@ bool jumpTo(int i) {
     return true;
 }
 
-void setSpotHere(int i) {
+// Where you stand becomes the mission's spot. fromMenu: read it as its exact place (else, with no spot yet, as the
+// centre of a search: the landing still finds the ground there).
+void setSpotHere(int i, bool fromMenu) {
     if (i < 0 || i >= int(g_ms.size())) return;
     Mission& m = g_ms[size_t(i)];
     const Entity e = game::mover();
     if (!game::exists(e)) return util::notify("No player to read a spot from");
     const Vector3 here = game::coords(e);
     const float off = m.hasPos ? game::dist(here, spot(m)) : 0.f;
-    if (m.hasPos && off > 5000.f) return util::notify("You're %.1f km from %s: go there first", off / 1000.f, m.name.c_str());
     m.fixed = true;
     m.fx = here.x;
     m.fy = here.y;
@@ -318,7 +319,8 @@ void setSpotHere(int i) {
     m.hasPos = true;
     g_arrivedAt = -1;
     saveFixes();
-    util::notify(m.hasPos && off > 0.f ? "%s: spot saved (%.0f m from the map position)" : "%s: spot saved", m.name.c_str(), off);
+    if (off > 0.f) util::notify("%s: spot saved (%.0f m from the map position)", m.name.c_str(), off);
+    else util::notify("%s: spot saved", m.name.c_str());
     ui::refresh();
 }
 
@@ -458,7 +460,7 @@ void rebuildMission(ui::Menu& m) {
     m.action("Set This Spot From Here",
              "Stand where the mission really starts, then press this: that becomes the mission's exact spot, height included, "
              "saved to missions_fixes.txt.",
-             [i] { setSpotHere(i); });
+             [i] { setSpotHere(i, true); });
     if (ms.fixed)
         m.action("Forget The Saved Spot", "Back to the position in missions.txt.", [i] { clearSpot(i); });
     m.action(isDone ? "Mark Not Done" : "Mark Done", "Kept in missions.ini. The selector doesn't read the game's own mission progress (there's no native for it).",
@@ -627,7 +629,7 @@ int buildMenu() {
         m.action("Set the Current Mission's Spot From Here",
                  "For the current mission: where you stand becomes its exact spot (missions_fixes.txt).", [] {
                      if (g_current < 0) return util::notify("No current mission: pick one first");
-                     setSpotHere(g_current);
+                     setSpotHere(g_current, true);
                  });
         m.toggle("Mission HUD", &S.hud, "A line at the top of the screen with the current mission and how far it is, and a word when you arrive.",
                  [] { saveIni(); });
