@@ -43,8 +43,10 @@ struct Run {
     std::string why;       // the fail line
 } g_run;
 
-std::vector<Ped> g_made;    // what this run put in the world (UI fiber)
-std::vector<Ped> g_pending; // handed over by the spawn job (worker fiber)
+std::vector<Ped> g_made;        // the peds this run put in the world (UI fiber)
+std::vector<Vehicle> g_cars;    // and its vehicles (Delivery's getaway car)
+std::vector<Ped> g_pending;     // handed over by the spawn jobs (worker fiber)
+std::vector<Vehicle> g_pendingCars;
 std::mutex g_lock;
 int g_spawned = 0, g_alive = 0;
 Vector3 g_drop{};
@@ -77,14 +79,30 @@ void dropBlips() {
     g_blip = g_dropBlip = 0;
 }
 
-// Everything this run made goes away, the way the vehicle spawner's Despawn Previous does it.
+// Everything this run made goes away, the way the vehicle spawner's Despawn Previous does it. A car's rider is one of
+// the run's own targets: it goes with the car, so nobody is left sitting in a deleted seat.
 void clearWorld() {
+    for (Vehicle& v : g_cars) {
+        if (!game::exists(v)) continue;
+        for (int seat = -1; seat < 3; ++seat) {
+            Ped occ = VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, seat);
+            if (!occ.valid() || !game::exists(occ) || PED::IS_PED_A_PLAYER(occ)) continue;
+            for (Ped& p : g_made)
+                if (p == occ) {
+                    game::deleteEntity(occ);
+                    break;
+                }
+        }
+        game::deleteEntity(v);
+    }
+    g_cars.clear();
     for (Ped& p : g_made)
         if (game::exists(p)) game::deleteEntity(p);
     g_made.clear();
     {
         std::lock_guard<std::mutex> lock(g_lock);
         g_pending.clear();
+        g_pendingCars.clear();
     }
     dropBlips();
     g_spawned = g_alive = 0;
@@ -108,6 +126,31 @@ void finish(Stage stage, const std::string& why) {
         util::notify("%s failed: %s", g_run.name.c_str(), why.c_str());
         util::log("missionrun: %s failed (%s)", g_run.name.c_str(), why.c_str());
     }
+}
+
+// Delivery's car, made on the worker fiber at the spot: the Vehicle Spawner's creation, on the ground.
+void spawnGetaway(const std::string& model, Vector3 at) {
+    const uint64_t key = util::modelKey(model);
+    if (!key) {
+        util::notify("%s: no model key", model.c_str());
+        return;
+    }
+    const std::string name = models::prettyName(model);
+    const std::string label = "Mission: " + name;
+    if (!jobs::post(label.c_str(), [key, name, at] {
+            if (!game::loadModel(key, 5000)) return util::notify("Mission: %s didn't load", name.c_str());
+            Vector3 p = at;
+            float ground = 0.f;
+            if (game::groundZ(p, &ground)) p.z = ground + 0.2f;
+            else p.z = at.z + 0.5f;
+            Vehicle v;
+            const bool ok = game::createVehicle(key, p, 0.f, &v);
+            game::releaseModel(key);
+            if (!ok) return util::notify("Mission: couldn't make the %s", name.c_str());
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_pendingCars.push_back(v);
+        }))
+        util::notify("Mission: too much waiting on the game to make the car");
 }
 
 // The opposition arrives on the worker fiber: the creation waits for the game, the UI fiber keeps drawing.
@@ -201,7 +244,7 @@ void start(const std::string& id, const std::string& name, const std::string& pl
             if (g_dropBlip) engine::blips::setIcon(g_dropBlip, util::joaat("blip_objective"));
         }
         spawnEnemies(2, false);
-        if (!isNone(vehicle)) spawnGetaway(vehicle, at);  // the mission's own car, waiting at the spot
+        if (!vehicle.empty() && vehicle != "-") spawnGetaway(vehicle, at);  // the mission's own car, waiting at the spot
         util::notify("%s: get to the drop, %s on the clock", name.c_str(), clockText(g_run.ends - now).c_str());
         break;
     case Kind::Hit:
@@ -246,7 +289,9 @@ void tick(double now) {
             g_made.push_back(p);
             ++g_spawned;
         }
+        for (const Vehicle& v : g_pendingCars) g_cars.push_back(v);
         g_pending.clear();
+        g_pendingCars.clear();
     }
     const Ped me = game::me();
     const bool alive = game::exists(me);
