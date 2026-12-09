@@ -37,6 +37,17 @@ Added
   writes place-anchored rows with `--from-locations data\locations.txt` when there are no game files to read. GTA VI's
   mission archive layout isn't public yet, so `--pattern` is a documented switch rather than a guess.
 - Menu Settings > Reload Data Files reads `missions.txt` too.
+- **Missions you can play** (Mission Selector > Start Mission). The game's own story missions still can't be started
+  from a plugin in 1.0.2.1, so Kerosene runs its own: the spot, the kind and the clock come from `missions.txt`, and a
+  run plays as one of five kinds. **Eliminate** puts down the targets around the spot, **Rampage** more of them against
+  a clock, **Survive** holds the spot while they come in waves, **Delivery** takes the mission's car to a drop 350 m out,
+  and **Hit** is one hard target that shoots back. Passing pays cash through the game's own wallet code and marks the
+  mission done in `missions.ini`; failing (you go down, you leave the area, or the clock runs out) costs nothing. Either
+  way the run's own peds and car are taken out of the world, so nothing is left behind. Ten playable missions ship with
+  it, on spots that are already checked places (the prison, the casino, the raceway, the airfield, the mountain).
+  Built only from calls already in the menu: ped creation through Kerosene's own path, the game's weapon sets, its
+  combat tasks, its blips, the landing, the wallet. The objective is read once every 0.25 s on the UI fiber and the
+  opposition is created on the worker fiber, so the menu never waits on it.
 
 Developers
 - `src/missions.cpp` (new), `data/missions.txt` (new): the module, its data and the three files it writes
@@ -44,5 +55,9 @@ Developers
   its HUD line; `src/kerosene.h` has the declarations.
 - The marker uses `engine::blips::addAt` / `setIcon` / `exists` / `remove` (`src/engine_vicehook.cpp`), the calls the
   blip lab checked in game; nothing new was added to the engine layer for it.
+- `src/missionrun.cpp` (new) holds the run: its kinds, its clock, its pass and fail, and the clean-up. `missions.cpp`
+  has the Start Mission / Stop Mission rows, `kerosene.h` declares the module and `main.cpp` ticks and draws it beside
+  the selector. Targets cross between the fibres in one list under a mutex, so the UI fiber never reads a half-written
+  spawn.
 
 ## 0.9.2-alpha (2026-12-07)

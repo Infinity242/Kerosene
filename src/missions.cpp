@@ -1,10 +1,11 @@
 // Kerosene - Mission Selector: the mission list, each mission's spot on the map, and the scene it needs.
 //
-// GTA VI 1.0.2.1 has no mission, checkpoint or script-flow native (docs/KNOWN-LIMITS.md), so a plugin can't start a
-// mission or skip one of its checkpoints. What this page does is everything around a mission, on calls that are
-// already proven in game:
+// GTA VI 1.0.2.1 has no mission, checkpoint or script-flow native (docs/KNOWN-LIMITS.md), so a plugin can't start one
+// of the game's own story missions or skip one of its checkpoints. What this page does instead is list them, take you
+// to one, dress the world for it, and play a Kerosene mission of its own at that spot, on calls already proven in game:
 //   * the list (Kerosene\missions.txt): by chapter, searchable, nearest first, favourites, recent and what's still
 //     to do. tools\extract_missions.py rebuilds it from your own game files;
+//   * Start Mission: Kerosene runs the mission itself (missionrun.cpp: its targets, a clock, a pass and a fail);
 //   * Jump to Start: the mission's spot through the menu's landing (teleport.cpp), so you arrive on the ground (or
 //     the water) and never under it;
 //   * a marker for it on the game's own map (engine::blips: the calls behind Visuals > Game Minimap Blips);
@@ -439,7 +440,38 @@ void rebuildMission(ui::Menu& m) {
     m.title = ms.name;
     const bool isCur = g_current == i, isFav = favourite(ms), isDone = completed(ms);
 
-    m.action("Jump to Start", ms.hasPos ? "Puts you at the mission's spot, on the ground (or the water) once it has loaded, and makes it the current mission."
+    // Start Mission: Kerosene runs the mission itself (missionrun.cpp). The spot and the kind come from
+    // missions.txt, the clock from the mission's time, so this needs a spot to be playable at all.
+    m.action(missionrun::active() ? "Restart Mission" : "Start Mission",
+             "Plays it here: you're put at the spot through the menu's landing, and Kerosene runs the mission (Eliminate, "
+             "Rampage, Survive, Delivery or Hit, from the mission's kind), with targets, a clock, a pass and a fail, and "
+             "a cash reward. Its own targets are cleaned up when it ends. This is Kerosene's mission, not the game's own.",
+             [i] {
+                 const Mission& x = g_ms[size_t(i)];
+                 if (!x.hasPos) return util::notify("%s has no spot yet: Set This Spot From Here first", x.name.c_str());
+                 const Vector3 at = spot(x);
+                 teleport::Request r;
+                 r.to = at;
+                 r.mode = (x.fixed || at.z > 1.f) ? teleport::Mode::Exact : teleport::Mode::Ground;
+                 r.label = x.name;
+                 if (!teleport::go(r)) return;  // it says why
+                 setCurrent(i);
+                 int minutes = 10;
+                 int h = 0, mnt = 0;
+                 if (parseTime(x.time, &h, &mnt)) {
+                     // A row's own clock: the hour is its minutes budget (05:30 -> 5 minutes), the rest adds on.
+                     minutes = std::max(2, std::min(30, (h > 0 ? h : 10) + (mnt >= 30 ? 1 : 0)));
+                 }
+                 missionrun::start(x.id, x.name, x.note.empty() ? x.chapter : x.note, at, x.kind, x.vehicle, minutes);
+                 ui::refresh();
+             });
+    if (!ms.hasPos) m.na();
+    if (missionrun::active())
+        m.action("Stop Mission", "Abandon the run: its targets are taken out of the world and nothing is paid.", [] {
+            missionrun::stop();
+            ui::refresh();
+        });
+    m.action("Jump to Start", ms.hasPos ? "Just the landing: the mission's spot, on the ground (or the water) once it has loaded. Makes it the current mission, but starts no run."
                                          : "No spot yet: stand where the mission starts, then use Set Spot From Here.",
              [i] { if (!jumpTo(i)) ui::refresh(); });
     if (!ms.hasPos) m.na();
@@ -451,9 +483,12 @@ void rebuildMission(ui::Menu& m) {
                  ui::refresh();
              })
         .val([isCur] { return isCur ? std::string("yes") : std::string(); });
+    // The scene sets the clock and the weather from the file, so its badges go on the row itself: each of those is a
+    // call the menu's Time & Weather page already makes, but that a mission row's own values behave the same is
+    // this page's business, not something checked in game yet.
     m.action("Apply The Mission's Scene",
              "Sets the time of day and the weather it lists, gives you its weapon set and spawns its vehicle clear of you "
-             "on the ground. Nothing here starts a mission: this build has no mission native.",
+             "on the ground. A run sets its own time and weather when it starts; use this to look around the spot first.",
              [i] { setScene(i); });
     if (!isNone(ms.time) || !isNone(ms.weather) || !isNone(ms.vehicle) || ms.weapons >= 0) m.exp();
     m.action("Set This Spot From Here",
@@ -569,6 +604,13 @@ int menuId() { return g_root; }
 
 std::string current() { return g_current >= 0 && g_current < int(g_ms.size()) ? g_ms[size_t(g_current)].name : std::string(); }
 
+void markDone(const std::string& id, bool done) {
+    if (id.empty()) return;
+    g_done[id] = done;
+    saveIni();
+    ui::refresh();
+}
+
 int buildMenu() {
     g_root = ui::create("Mission Selector", "missions");
     g_chapters = ui::create("By Chapter", "missions");
@@ -646,9 +688,16 @@ int buildMenu() {
             ui::refresh();
             util::notify("%zu missions loaded", g_ms.size());
         });
-        m.info("Starting a mission", "This page can't: GTA VI 1.0.2.1 has no mission, checkpoint or script-flow native (see docs\\KNOWN-LIMITS.md). "
-              "It takes you to the mission, marks it and sets its scene; the mission itself your game starts.",
-              [] { return std::string("N/A in this build"); });
+        if (missionrun::active())
+            m.action("Stop The Running Mission", "Abandon the run in progress.", [] {
+                missionrun::stop();
+                ui::refresh();
+            })
+                .val([] { return missionrun::status(); });
+        m.info("What a run is", "Start Mission plays a Kerosene mission: its targets, a clock, a pass and a fail, built from "
+              "calls checked in game. The game's own story missions can't be started by a plugin in 1.0.2.1 (no script-flow "
+              "native: docs\\KNOWN-LIMITS.md).",
+              [] { return std::string(missionrun::active() ? "a run is live" : "Kerosene's own"); });
     };
     return g_root;
 }
