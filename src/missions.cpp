@@ -30,8 +30,8 @@
 namespace missions {
 namespace {
 
-constexpr uint32_t kBitOn = 0;        // the story may offer the mission
 constexpr uint32_t kBitDone = 7;      // completed
+// (bit 0, "the story may offer it", is the node-on native's argument, not a bit this module reads or writes.)
 constexpr uint32_t kBitHidden = 10;   // hidden
 
 struct Mission {
@@ -127,16 +127,12 @@ uint64_t call3(uint64_t id, uint64_t a, uint64_t b, uint64_t c) {
     return r ? r[0] : 0;
 }
 
-// The bits of a mission node's flag word, as the story native reports them. 0: unknown (no id, or the call failed).
+// One bit of a mission node's flag word, as the flag-read native reports it. False: the bit can't be read (no id).
 bool readFlag(uint32_t key, uint32_t bit, bool* set) {
-    if (!g_n.flagRead) return false;
+    if (!g_n.flagRead || !game::nativeOk(g_n.flagRead)) return false;
     const uint64_t v = call2(g_n.flagRead, key, bit);
     *set = (v & 1) != 0;
     return true;
-}
-
-bool setFlag(uint32_t key, uint32_t bit, bool on) {
-    return on ? (g_n.flagSet && call2(g_n.flagSet, key, bit), true) : (g_n.flagClear && call2(g_n.flagClear, key, bit), true);
 }
 
 // ---- the list ----------------------------------------------------------------------------------
@@ -261,8 +257,9 @@ void plan(int i, bool undo) {
         if (hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
         if (done) pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
     } else {
-        pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
-        pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
+        // Only the bits a replay cleared are set again: setting bit 10 on a mission that was never hidden would hide it.
+        if (done) pushStep(Step::Kind::FlagSet, m, kBitDone, true, "bit 7 set", true);
+        if (hidden) pushStep(Step::Kind::FlagSet, m, kBitHidden, true, "bit 10 set", true);
         if (!m.ownLocation) {
             Step hub;
             hub.kind = Step::Kind::NodeOff;
@@ -285,9 +282,11 @@ void plan(int i, bool undo) {
     g_changed = 0;
     g_running = true;
     g_nextStep = util::now() + kStepGap;
+    // What the run will do, in order, and why it is what the state asked for.
     std::string all;
     for (const Step& s : g_queue) all += (all.empty() ? "" : ", ") + s.text;
-    util::log("missions: %s %s: %s", g_runTitle.c_str(), g_runWhy.c_str(), all.c_str());
+    util::log("missions: %s %s: %s (state read: bit 7 %s, bit 10 %s)", g_runTitle.c_str(), g_runWhy.c_str(), all.c_str(),
+              done ? "set" : "clear", hidden ? "set" : "clear");
 }
 
 void replay(const std::string& key) { plan(findKey(util::lower(key)), false); }
@@ -324,7 +323,8 @@ void stepOnce() {
         break;
     }
     ++g_changed;
-    util::log("missions: %s -> %s", g_runTitle.c_str(), s.text.c_str());
+    util::log("missions: %s -> %s (%d of %zu)", g_runTitle.c_str(), s.text.c_str(), g_changed,
+              g_changed + int(g_queue.size()));
     if (!g_queue.empty()) {
         g_nextStep = util::now() + kStepGap;
         return;
