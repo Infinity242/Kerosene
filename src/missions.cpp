@@ -215,7 +215,7 @@ void spawnMissionVehicle(const std::string& model) {
     }
     const std::string name = models::prettyName(model);
     const std::string label = "Spawning " + name;
-    if (!jobs::post(label.c_str(), [key, name] {
+    if (!jobs::post(label.c_str(), [key, name]() {
             if (!game::loadModel(key, 5000)) {
                 util::notify("%s didn't load", name.c_str());
                 return;
