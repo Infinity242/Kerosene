@@ -316,6 +316,36 @@ void plan(int i, bool undo) {
 void replay(const std::string& key) { plan(findKey(util::lower(key)), false); }
 void restore(const std::string& key) { plan(findKey(util::lower(key)), true); }
 
+// Which variant of a title this save finished. A title has up to six keys (Dubious Provenance), and each is its own
+// story record: replaying the wrong one re-offers a mission the save never reached. The read decides when it can (the
+// one whose completed bit is set is the one played); when several are or none is, the table's own 'live' flag ranks
+// them, and a Jason-only or Lucia-only variant is only chosen for that character.
+int pickVariant(const std::string& title) {
+    const auto it = g_byTitle.find(title);
+    if (it == g_byTitle.end() || it->second.empty()) return -1;
+    const std::vector<int>& v = it->second;
+    if (v.size() == 1) return v.front();
+    int best = -1, bestScore = -1;
+    for (int i : v) {
+        const Mission& m = g_ms[size_t(i)];
+        bool done = false, hidden = false;
+        const bool read = readFlag(m.keyHash, kBitDone, &done);
+        if (read) readFlag(m.keyHash, kBitHidden, &hidden);
+        int score = 0;
+        if (read && done) score += 8;    // this is the one the save played
+        if (read && hidden) score += 4;  // hidden means it was placed once
+        if (m.live) score += 2;          // the table's own save
+        if (m.character == "either") score += 1;  // usable by whoever you are
+        util::log("missions: variant %s of %s: done %s hidden %s live %s -> %d", m.key.c_str(), title.c_str(),
+                  read ? (done ? "yes" : "no") : "unreadable", hidden ? "yes" : "no", m.live ? "yes" : "no", score);
+        if (score > bestScore) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    return best;
+}
+
 // ---- the run -------------------------------------------------------------------------------------
 void stepOnce() {
     if (g_queue.empty()) {
@@ -382,12 +412,14 @@ int buildMenu() {
             const int first = v.empty() ? -1 : v.front();
             if (first < 0) continue;
             const Mission& ms = g_ms[size_t(first)];
-            m.link(t, g_mission, ms.noEngine ? "The engine has no node for this one: it can't be re-offered."
-                                              : "Pick Replay and its marker comes back on the map.",
+            m.link(t, g_mission,
+                   ms.noEngine ? (ms.hasContent ? "No story node in the engine: re-offered by its content alone."
+                                                : "Nothing in the story state to re-offer: Jump to Start takes you to where it begins.")
+                               : "Pick Replay and its marker comes back on the map.",
                    [first] { g_sel = first; });
             m.val([first] {
                 const Mission& s = g_ms[size_t(first)];
-                return s.noEngine ? std::string("N/A") : s.state;
+                return s.noEngine ? (s.hasContent ? std::string("content") : std::string("marker")) : s.state;
             });
         }
     };
@@ -412,15 +444,42 @@ int buildMenu() {
                 return s.state.empty() ? std::string("not read yet") : s.state;
             });
         const bool noEngine = ms.noEngine, running = g_running;
+        const bool markerOnly = ms.noEngine && !ms.hasContent;  // nothing in the story state to re-offer
         m.action("Replay This Mission",
                  "Puts it back in the story flow: its content in the enabled set, its node on, and its completed bits cleared. "
                  "Then its marker is on the map: go to it and the game plays the mission itself, as Rockstar made it.",
-                 [i] { replay(g_ms[size_t(i)].key); });
-        if (noEngine || running) m.na();
+                 [i] {
+                     // A title with several variants: act on the one this save finished.
+                     const int pick = pickVariant(g_ms[size_t(i)].title);
+                     replay(g_ms[size_t(pick >= 0 ? pick : i)].key);
+                 });
+        if (markerOnly || running) m.na();
         m.action("Restore", "Undoes a replay for this mission: its completed bits, node and content go back as they were. "
                  "Use it (and save) before you want the story left alone.",
-                 [i] { restore(g_ms[size_t(i)].key); });
-        if (noEngine || running) m.na();
+                 [i] {
+                     const int pick = pickVariant(g_ms[size_t(i)].title);
+                     restore(g_ms[size_t(pick >= 0 ? pick : i)].key);
+                 });
+        if (markerOnly || running) m.na();
+        // Every title ends up somewhere: a title the story state can't re-offer still has a start position, so you can
+        // go to where it began (the game's own replay menu is where the mission itself is started then).
+        if (ms.hasStart) {
+            const bool hasPos = ms.hasStart;
+            m.action("Jump to Start", markerOnly
+                         ? "The story state has nothing to re-offer for this one, so this takes you to where its mission "
+                           "begins: start it from the game's own replay menu there."
+                         : "Takes you to where this mission's marker appears (the game places the marker itself after a replay).",
+                     [i, hasPos] {
+                         if (!hasPos) return;
+                         teleport::Request r;
+                         r.to = g_ms[size_t(i)].start;
+                         r.mode = teleport::Mode::Ground;
+                         r.label = g_ms[size_t(i)].title;
+                         teleport::go(r);
+                     });
+        } else {
+            m.action("Jump to Start", "This one has no start position in the table.", {}).na();
+        }
         if (g_running)
             m.info("Working", "One step per frame; the menu keeps drawing.", [] { return g_runTitle + " (" + g_runWhy + ")"; });
         if (!g_lastResult.empty())
