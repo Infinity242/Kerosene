@@ -14,11 +14,16 @@
 // tables, so the table in data\missions_story.txt is the same on every build. The only per-build part is the five
 // native ids (src/builds/storystate.h).
 //
-// The steps, in the order that matters (content first, nodes next, the completed bits last, so the node's re-queue
-// finds everything else already in place):
-//   content on  ->  the marker's node on  ->  bit 10 clear  ->  bit 7 clear
-// Each is skipped when the story state already says it isn't needed, and each is confirmed by reading the state back
-// through the same natives. Restore runs the opposite: the bits set again, the node off, the content out.
+// The steps, in the order that matters (content first, nodes next, the completed bit last, so the node's re-queue finds
+// everything else already in place):
+//   content on  ->  the marker's node on  ->  the hub node on  ->  bit 7 clear  (bit 10 too, only if it is set)
+// Each is skipped when the story state already says it isn't needed. Restore runs the opposite: the bits set again,
+// the node off, the content out.
+//
+// The bit 7 clear is the step that matters and it must happen ONCE. Its native clears the bit and re-queues the story
+// node in the same call, so a second clear re-queues a mission that is already set up - and that mission then starts
+// and loses its own route following. There is therefore exactly one clear here, plus a second only for a mission that
+// is genuinely both completed and hidden.
 //
 // One call every 50 ms: the game's story natives are cheap but this runs on the UI fiber, and the story flow wants a
 // frame or two to react to each change, so the queue advances a step at a time and the menu keeps drawing. Nothing is
@@ -314,16 +319,19 @@ void plan(int i, bool undo) {
             hub.text = "hub node on";
             g_queue.push_back(hub);
         }
-        // Last, unconditional, and in this order: hidden first, completed second.
+        // ONE clear, and only ever one unless the mission is genuinely both completed and hidden.
         //
-        // The clear is what RE-QUEUES the node in the story flow, so whatever is still set when the last clear runs is
-        // the state the mission is re-queued in. Clearing completed first and hidden second re-queued it while it was
-        // still hidden, and the mission then started but its own route following never came up (it failed the player for
-        // going the wrong way on a route it had not given). Hidden is cleared first so the re-queue, which is the
-        // completed clear, sees a mission that is neither completed nor hidden.
-        if (hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
+        // 03cce580 is _CLEAR_SCRIPT_CONTENT_STATE: it clears the bit AND re-queues the node in the story flow. Calling
+        // it twice queues the mission twice, and a mission queued twice starts and then breaks its own route following:
+        // in game, The Cartel Heist started and failed the player for going the wrong way on a route it never gave.
+        //
+        // Which bit: the reference mod's own data settles it. On a 100% save bit 7 (completed) is set on almost every
+        // mission (live_flags 0x181, 0x1c1 and so on all carry it) while bit 10 (hidden) is set on only a handful, and
+        // its recorded step list for The Cartel Heist is a single 03cce580(e9816d77,7). So bit 7 is cleared always - a
+        // finished mission always has it - and bit 10 only when the read says it is set, which is the one case a second
+        // clear cannot be avoided.
         pushStep(Step::Kind::FlagClear, m, kBitDone, false, "bit 7 clear");
-        if (!hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
+        if (hidden) pushStep(Step::Kind::FlagClear, m, kBitHidden, false, "bit 10 clear");
     } else {
         // Restore puts a finished mission back the way a finished mission is: completed and hidden, its node off and its
         // content out. Symmetric with the replay above, so nothing a replay cleared is left cleared.
@@ -365,7 +373,7 @@ void plan(int i, bool undo) {
     // What the run will do, in order, and why it is what the state asked for.
     std::string all;
     for (const Step& s : g_queue) all += (all.empty() ? "" : ", ") + s.text;
-    util::log("missions: %s %s: %s (the read said bit 7 %s, bit 10 %s; both are cleared either way)",
+    util::log("missions: %s %s: %s (the read said bit 7 %s, bit 10 %s; bit 7 goes either way)",
               g_runTitle.c_str(), g_runWhy.c_str(), all.c_str(),
               known ? (done ? "set" : "clear") : "unreadable", known ? (hidden ? "set" : "clear") : "unreadable");
 }
