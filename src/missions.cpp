@@ -439,7 +439,38 @@ void rebuildMission(ui::Menu& m) {
     m.title = ms.name;
     const bool isCur = g_current == i, isFav = favourite(ms), isDone = completed(ms);
 
-    m.action("Jump to Start", ms.hasPos ? "Puts you at the mission's spot, on the ground (or the water) once it has loaded, and makes it the current mission."
+    // Start Mission: Kerosene runs the mission itself (missionrun.cpp). The spot and the kind come from
+    // missions.txt, the clock from the mission's time, so this needs a spot to be playable at all.
+    m.action(missionrun::active() ? "Restart Mission" : "Start Mission",
+             "Plays it here: you're put at the spot through the menu's landing, and Kerosene runs the mission (Eliminate, "
+             "Rampage, Survive, Delivery or Hit, from the mission's kind), with targets, a clock, a pass and a fail, and "
+             "a cash reward. Its own targets are cleaned up when it ends. This is Kerosene's mission, not the game's own.",
+             [i] {
+                 const Mission& x = g_ms[size_t(i)];
+                 if (!x.hasPos) return util::notify("%s has no spot yet: Set This Spot From Here first", x.name.c_str());
+                 const Vector3 at = spot(x);
+                 teleport::Request r;
+                 r.to = at;
+                 r.mode = (x.fixed || at.z > 1.f) ? teleport::Mode::Exact : teleport::Mode::Ground;
+                 r.label = x.name;
+                 if (!teleport::go(r)) return;  // it says why
+                 setCurrent(i);
+                 int minutes = 10;
+                 int h = 0, mnt = 0;
+                 if (parseTime(x.time, &h, &mnt)) {
+                     // A row's own clock: the hour is its minutes budget (05:30 -> 5 minutes), the rest adds on.
+                     minutes = std::max(2, std::min(30, (h > 0 ? h : 10) + (mnt >= 30 ? 1 : 0)));
+                 }
+                 missionrun::start(x.id, x.name, x.note.empty() ? x.chapter : x.note, at, x.kind, x.vehicle, minutes);
+                 ui::refresh();
+             });
+    if (!ms.hasPos) m.na();
+    if (missionrun::active())
+        m.action("Stop Mission", "Abandon the run: its targets are taken out of the world and nothing is paid.", [] {
+            missionrun::stop();
+            ui::refresh();
+        });
+    m.action("Jump to Start", ms.hasPos ? "Just the landing: the mission's spot, on the ground (or the water) once it has loaded. Makes it the current mission, but starts no run."
                                          : "No spot yet: stand where the mission starts, then use Set Spot From Here.",
              [i] { if (!jumpTo(i)) ui::refresh(); });
     if (!ms.hasPos) m.na();
@@ -569,6 +600,13 @@ int menuId() { return g_root; }
 
 std::string current() { return g_current >= 0 && g_current < int(g_ms.size()) ? g_ms[size_t(g_current)].name : std::string(); }
 
+void markDone(const std::string& id, bool done) {
+    if (id.empty()) return;
+    g_done[id] = done;
+    saveIni();
+    ui::refresh();
+}
+
 int buildMenu() {
     g_root = ui::create("Mission Selector", "missions");
     g_chapters = ui::create("By Chapter", "missions");
@@ -646,9 +684,16 @@ int buildMenu() {
             ui::refresh();
             util::notify("%zu missions loaded", g_ms.size());
         });
-        m.info("Starting a mission", "This page can't: GTA VI 1.0.2.1 has no mission, checkpoint or script-flow native (see docs\\KNOWN-LIMITS.md). "
-              "It takes you to the mission, marks it and sets its scene; the mission itself your game starts.",
-              [] { return std::string("N/A in this build"); });
+        if (missionrun::active())
+            m.action("Stop The Running Mission", "Abandon the run in progress.", [] {
+                missionrun::stop();
+                ui::refresh();
+            })
+                .val([] { return missionrun::status(); });
+        m.info("What a run is", "Start Mission plays a Kerosene mission: its targets, a clock, a pass and a fail, built from "
+              "calls checked in game. The game's own story missions can't be started by a plugin in 1.0.2.1 (no script-flow "
+              "native: docs\\KNOWN-LIMITS.md).",
+              [] { return std::string(missionrun::active() ? "a run is live" : "Kerosene's own"); });
     };
     return g_root;
 }
