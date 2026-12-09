@@ -104,7 +104,10 @@ std::wstring configPath() { return util::dataDir() + L"missions.ini"; }
 //
 // So the jump lands you BESIDE the marker, far enough out that walking in is the ordinary trigger, and near enough
 // that it is a few seconds' walk. 0 = do not move (the reference mod's behaviour). Kept in missions.ini.
-int g_jumpDistance = 50;      // metres out from the marker; 0 = stay where you are
+// 0 by default: do not move the player at all. That is what the reference mod does on PS5 - it says "Marker active:
+// go to the marker" and nothing else - and every difference from it so far has been mine, not the game's. Set a
+// distance with Approach Distance on the page to be put that far out from the marker instead.
+int g_jumpDistance = 0;       // metres out from the marker; 0 = stay where you are
 bool g_jumpThisRun = false;   // set by a replay, acted on when the run finishes
 bool g_jumpPending = false;   // armed, waiting for the marker to settle
 bool g_jumpDone = false;      // moved, waiting to report
@@ -307,17 +310,27 @@ void plan(int i, bool undo) {
     const bool known = readFlag(m.keyHash, kBitHidden, &hidden) && readFlag(m.keyHash, kBitDone, &done);
     const uint32_t loc = hex32(m.location);
     const bool hasNode = !m.noEngine && m.keyHash != 0;
+    // A mission the save FINISHED needs one thing only: its completed bit cleared. Its content is still in the enabled
+    // set and its node (and the hub that carries its marker) are still on - that is why the marker is what went away and
+    // nothing else. Touching them anyway is worse than useless: _SET_DISCOVERY_LOCATION_ENABLED on a node that is
+    // already on resets its location state, and the reference mod's own recorded replay for The Cartel Heist is a single
+    // 03cce580(e9816d77,7) - exactly one call, because on that save the content was enabled and the hub was on.
+    // The table's `live` flag says the mission was finished on the save it was built from, so that is the case here.
+    const bool finished = m.live;
     if (!undo) {
-        // Content first, then the nodes the marker comes from, then the completed bits, so the re-queue finds the rest.
-        if (m.hasContent) pushStep(Step::Kind::ContentOn, m, 0, true, "content on");
-        if (hasNode) pushStep(Step::Kind::NodeOn, m, 0, true, "node on");
-        if (hasNode && !m.ownLocation) {
-            Step hub;
-            hub.kind = Step::Kind::NodeOn;
-            hub.key = loc;
-            hub.on = true;
-            hub.text = "hub node on";
-            g_queue.push_back(hub);
+        if (!finished) {
+            // Never finished on this table's save: whatever is missing has to be put back. Content first, then the nodes
+            // the marker comes from, so the completed clear at the end finds everything else already in place.
+            if (m.hasContent) pushStep(Step::Kind::ContentOn, m, 0, true, "content on");
+            if (hasNode) pushStep(Step::Kind::NodeOn, m, 0, true, "node on");
+            if (hasNode && !m.ownLocation) {
+                Step hub;
+                hub.kind = Step::Kind::NodeOn;
+                hub.key = loc;
+                hub.on = true;
+                hub.text = "hub node on";
+                g_queue.push_back(hub);
+            }
         }
         // ONE clear, and only ever one unless the mission is genuinely both completed and hidden.
         //
