@@ -86,6 +86,13 @@ double g_nextStep = 0;
 constexpr double kStepGap = 0.05;  // one step every 50 ms: the story flow has a frame or two to react
 
 std::wstring listPath() { return util::dataDir() + L"missions_story.txt"; }
+std::wstring configPath() { return util::dataDir() + L"missions.ini"; }
+
+// Take the player to the mission's marker once its story state is back. On by default: a replay whose marker is
+// across the map is not much use from where you were standing, and the jump is the one the page's own Jump to Start
+// makes. Kept in missions.ini, so it can be switched off and stays off.
+bool g_jumpAfterReplay = true;
+bool g_jumpThisRun = false;   // set by a replay, acted on when the run finishes
 
 uint32_t hex32(const std::string& s) { return uint32_t(strtoul(s.c_str(), nullptr, 16)); }
 
