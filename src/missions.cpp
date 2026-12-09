@@ -39,15 +39,17 @@ struct Mission {
     std::string title;
     std::string character;    // Jason / Lucia / either
     std::string content;      // 16-byte content id, empty when the mission has none
-    std::string location;     // the node that carries the marker (its own, or the hub that delegates to it)
+    std::string location;     // the node that carries the marker (its own, or the hub that delegates to it), empty if none
     bool ownLocation = true;
-    bool noEngine = false;    // the engine has no node: can't be re-offered
+    bool noEngine = false;    // the engine has no story node for it: re-offered by its content alone
     bool multi = false;       // more than one marker position
-    bool live = false;        // finished on the save the table was built from (used to pick a variant)
+    bool live = false;        // finished on the save the table was built from (ranks variants when the read can't)
     uint32_t keyHash = 0;
     uint64_t contentLo = 0, contentHi = 0;  // the id as its two cells, when it has one
     bool hasContent = false;
-    std::string state;        // what the last read said: unknown / off / on / done / live
+    bool hasStart = false;    // the table has its first marker position
+    Vector3 start{};
+    std::string state;        // what the last read said: not read yet / re-offered / completed / hidden
 };
 
 std::vector<Mission> g_ms;
@@ -166,20 +168,27 @@ void load() {
         Mission m;
         m.key = util::lower(util::trim(c[0]));
         m.title = util::trim(c[1]);
-        m.character = util::trim(c[3]);
-        m.content = util::trim(c[4]);
-        m.location = util::trim(c[5]);
-        const std::string flags = util::trim(c[6]);
+        m.character = util::trim(c[2]);
+        m.content = util::trim(c[3]);
+        m.location = util::trim(c[4]);
+        const std::string flags = util::trim(c[5]);
+        const std::string start = c.size() > 6 ? util::trim(c[6]) : std::string();
         if (m.key.empty() || m.title.empty()) continue;
         m.keyHash = hex32(m.key);
         if (!m.keyHash) continue;
-        m.noEngine = hasFlags(flags, "noengine");
+        m.noEngine = hasFlags(flags, "noengine") || m.location.empty() || m.location == "-";
         m.multi = hasFlags(flags, "multi");
         m.live = hasFlags(flags, "live");
-        m.ownLocation = !hasFlags(flags, "hub") && m.location != "-";
-        if (m.location == "-") m.location = m.key;
+        m.ownLocation = !hasFlags(flags, "hub");
+        if (m.noEngine) m.location.clear();
         if (m.content != "-") m.hasContent = parseId(util::lower(m.content), &m.contentLo, &m.contentHi);
-        m.state = m.noEngine ? "no node in the engine" : "";
+        // The first marker position: x,y,z
+        std::vector<std::string> xyz = util::split(start, ',');
+        if (xyz.size() >= 3) {
+            m.start = game::vec(strtof(xyz[0].c_str(), nullptr), strtof(xyz[1].c_str(), nullptr), strtof(xyz[2].c_str(), nullptr));
+            m.hasStart = std::isfinite(m.start.x) && std::isfinite(m.start.y) && (std::fabs(m.start.x) > 0.5f || std::fabs(m.start.y) > 0.5f);
+        }
+        m.state = "not read yet";
         addUnique(g_titles, m.title);
         g_byTitle[m.title].push_back(int(g_ms.size()));
         g_ms.push_back(m);
@@ -444,6 +453,19 @@ int buildMenu() {
         });
         m.info("Saving", "Replaying changes the story state, and saving keeps it: use Restore first, or keep a save from "
               "before the replay.", [] { return std::string(); });
+        m.info("Coverage", "Every title in the table, and how each one is re-offered. Node: its story node (and the hub "
+              "that carries its marker). Content: no node in the engine, so its content alone. Marker only: neither, so "
+              "there is nothing to re-offer and Jump to Start takes you to where it begins.",
+              [] {
+                  int node = 0, content = 0, none = 0;
+                  for (const std::string& t : g_titles) {
+                      const Mission& m = g_ms[size_t(g_byTitle.at(t).front())];
+                      if (!m.noEngine) ++node;
+                      else if (m.hasContent) ++content;
+                      else ++none;
+                  }
+                  return util::fmt("%zu titles: %d by node, %d by content, %d marker only", g_titles.size(), node, content, none);
+              });
         if (!ok) m.exp();
     };
     return g_root;
