@@ -183,9 +183,12 @@ bool request(uint32_t hash) {
         g_state[hash] = why;
         return false;
     }
-    if (!game::nativeOk(g_n.isValid) || !vh::invoke<BOOL>(g_n.isValid, hash)) {
-        g_state[hash] = "the game says it has no such state";
-        util::notify("The game doesn't know that world state");
+    // NO isValid gate here. It said no to every state read out of the game's own table, so it is either the wrong id
+    // or not a lookup by state at all; either way it must not stand between the player and the request. The request
+    // itself returns whether the state exists, which is the answer worth having.
+    if (!game::nativeOk(g_n.request)) {
+        g_state[hash] = "the request native isn't in this build";
+        util::notify("The request native isn't in this build");
         ui::refresh();
         return false;
     }
