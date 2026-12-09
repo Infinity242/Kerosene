@@ -9,9 +9,7 @@ How Kerosene is built and where its data comes from. For install and use, see th
 | `vehicles.txt`, `peds.txt` | `category|model name` (optional `|0xKEY`). Missing files fall back to a built-in copy. A vehicle's optional 4th column is a version: `name=Police Lowline;presets=0x25A217E7,...` (the game's presets, the next one each spawn; `research/vehicles/NOTES.md`) |
 | `vehicles_captured.txt` | vehicles added with Add Current Vehicle to List: `Captured|model|0xKEY|preset=0x...;items=0x...,...;kind=police` (0.9.2; older ones may still be at the end of `vehicles.txt`) |
 | `bookmarks.txt` | `name|x|y|z|heading` |
-| `missions.txt` | Mission Selector's list: `id|chapter|kind|name|x|y|z|time|weather|vehicle|weapons|flags|note` (`0 0 0` or flags `noposition`: no spot yet; `time` HH:MM; `weather` a type `weather.cpp` knows; `vehicle` a model name; `weapons` Basic / Gunslinger / Heavy / Stealth or 0-3). `tools/extract_missions.py` rebuilds it from your game files, or writes place-anchored rows with `--from-locations data\locations.txt` |
-| `missions_fixes.txt` | exact mission spots saved with Mission Selector > Set This Spot From Here: `id|x|y|z` |
-| `missions.ini` | Mission Selector's own state: favourites (`fav.<id>`), what's done (`done.<id>`), `recent`, `last`, and the `hud` / `marker` switches |
+| `missions_story.txt` | Mission Selector's table of the game's own story missions: `key|title|key|character|content id|location node|flags`. `key` is the mission's story key, the content id its 16 bytes, the location node the one that carries its marker (its own, or the hub that delegates to it), and the flags are `noengine` (the engine has no node: can't be re-offered) / `hub` / `multi` / `live`. Both the key and the content id are the game's own hashes, so the table is build-independent: `tools\make_missions_story.py` rebuilds it from an updated table. **Replaying changes the game's story state**: Restore puts it back |
 | `loadouts.txt` | your loadouts: `name|weapon hash,weapon hash,...` (hex), written by Weapons > Loadouts |
 | `scenarios.txt` | `Label|0xHASH` for NPC scenarios |
 | `settings.ini` | menu position, colours, hotkeys (`menu_key`, `clean_key`, `ghost_key`, `noclip_key`, `first_person_key`), First Person in vehicles (`first_person_vehicles`), Christmas snow on / off (`snow`), noclip speed and transparency, the selected theme (`theme_file`), speedometer (`speedo_*`), Visuals (`vis_*`), experimental lock, and the freecam camera hash once found |
@@ -32,7 +30,25 @@ python tools\extract_models.py "D:\path\to\your GTA VI folder" --out "%LOCALAPPD
 
 Then *Menu Settings > Reload Data Files* (or restart).
 
-Mission Selector's list comes the same way, from the mission folders: `python tools\extract_missions.py "D:\path\to\your GTA VI folder" --out data`. Its `--pattern`, `--names` and `--positions` options are described at the top of the script; without positions every row has no spot until you save one in game.
+The story table is not extracted from your files: `missions_story.txt` ships with Kerosene, because a mission's story key and content id are hashes of the game's own content and are the same in every build. `python tools\make_missions_story.py missions.tsv --out data` turns a newer table (the one in [gta6-mission-replay](https://github.com/PhialsBasement/gta6-mission-replay)) into it.
+
+### Mission Replay's story natives
+
+The replay changes the game's story state through five of its own natives: read a mission node's flag bit, switch the
+node on, put the mission's content in the enabled set, clear a completed bit, and set it again. **Only these five belong
+to one game build**, and they live in `src/builds/storystate.h`. Everything else (the table, the steps, the checks) is
+content, not addresses.
+
+To identify them on a build, on a save you can throw away:
+
+1. `storynatives` in `lab.run`: which of the five the running game knows, and what the flag reads say for a mission
+   (default `e9816d77`, The Cartel Heist: bits 0, 7 and 10).
+2. `storyprobe`: calls each candidate with `(key, 0)` and `(key, 7)` and reads the bits before and after. A bit that
+   changes was a setter, not the read; the one that returns 0 or 1 and changes nothing is `flagRead`.
+3. `storycontent <16-byte id> 1` to try the content native, and `storyflag <key> <bit>` for a single bit.
+4. Put the confirmed ids in `src/builds/storystate.h`, and Mission Selector will say it is ready.
+
+Until then the page says which one is missing and changes nothing.
 
 ## How it's organised
 
@@ -62,6 +78,12 @@ each place to ViceHook.log.
 - Probe before building: `trace count 10` in `ViceConsole.run` counts every native the game's scripts call for
   10 s (cheap, safe). If the game never calls a native, test it with one `lab.run` line before writing a feature
   on it. Most native names are carried over from GTA V and only `verified-*` entries in the NativeDB are proven.
+- Mission Replay's path (0.9.3): a finished mission is held off by the game's story state, not a missing native. Its
+  content leaves the engine's enabled set, its story node loses bit 0 and gains bit 7 (completed) or 10 (hidden), so
+  the story flow places no marker. Putting those back re-places the marker and the game plays the mission itself. The
+  PS5 mod [gta6-mission-replay](https://github.com/PhialsBasement/gta6-mission-replay) worked this out and published
+  its mission table; `missions_story.txt` and this module's steps follow it. Its `docs/HOW_IT_WORKS.md` is the long
+  version, including why only the five natives are build-specific.
 - Research folders: `research\larp` (running ViceHook and Kerosene under larp / CNF), `research\cash` (wallet), `research\map` (fog of war, N/A; `BLIPS.md` and `blip_styles.txt` are the game's blip styles and icons behind Game Minimap Blips, decoded by `tools\re\blips\blip_styles.py`),
   `research\wardrobe` (the game's MetaPed look, its 241 categories, Take Off Everything and how a piece is put on and taken off in place), `research\camera` (the game's first-person view: the camera component, its fields and how Kerosene finds it), `research\weapons` (how a give lands, the carry limits and classes, and how Loadouts swap without drops), `research\wardrobe` (outfit natives, what works and the leads), `research\paint` (vehicle paint and parts, N/A), `research\relationships` (ped attitudes and wanted tuning, untested), `research\visuals` (how the overlay draws
   and captures, what ESP is built on, what's next).
