@@ -93,6 +93,7 @@ std::wstring configPath() { return util::dataDir() + L"missions.ini"; }
 // makes. Kept in missions.ini, so it can be switched off and stays off.
 bool g_jumpAfterReplay = true;
 bool g_jumpThisRun = false;   // set by a replay, acted on when the run finishes
+Vector3 g_runStart{};         // where that replay's mission begins
 
 uint32_t hex32(const std::string& s) { return uint32_t(strtoul(s.c_str(), nullptr, 16)); }
 
@@ -196,8 +197,14 @@ void load() {
         g_byTitle[m.title].push_back(int(g_ms.size()));
         g_ms.push_back(m);
     }
-    util::log("missions: %zu story missions in %zu titles; story natives %s", g_ms.size(), g_titles.size(),
-              storystate::complete(g_n) ? "complete" : "incomplete");
+    // The jump-after-replay choice, kept beside the table.
+    {
+        util::Ini ini;
+        if (ini.load(configPath())) g_jumpAfterReplay = ini.geti("go_to_marker", 1) != 0;
+    }
+    util::log("missions: %zu story missions in %zu titles; story natives %s; go to marker %s", g_ms.size(),
+              g_titles.size(), storystate::complete(g_n) ? "complete" : "incomplete",
+              g_jumpAfterReplay ? "on" : "off");
 }
 
 int menuId() { return g_root; }
@@ -312,6 +319,9 @@ void plan(int i, bool undo) {
     g_runWhy = undo ? "restoring" : m.noEngine ? "replaying (content only)" : "replaying";
     g_changed = 0;
     g_running = true;
+    // Go to the marker when this is a replay, the setting is on, and the table knows where the mission begins.
+    g_jumpThisRun = !undo && g_jumpAfterReplay && m.hasStart;
+    g_runStart = m.start;
     g_nextStep = util::now() + kStepGap;
     // What the run will do, in order, and why it is what the state asked for.
     std::string all;
@@ -408,6 +418,17 @@ void stepOnce() {
             after = off ? "its content is enabled again: the engine admits it on its own, and places its marker where it can"
                         : after;
         g_titleState[g_ms[size_t(i)].title] = g_ms[size_t(i)].state;
+    }
+    // Go there, now that the marker's state is back: the point of a replay is to play the mission, and its marker may
+    // be across the map. The jump is the page's own Jump to Start, so it lands on the ground and can be undone.
+    if (g_jumpThisRun) {
+        g_jumpThisRun = false;
+        teleport::Request r;
+        r.to = g_runStart;
+        r.mode = teleport::Mode::Ground;
+        r.label = g_ms[size_t(i)].title + " mission marker";
+        if (teleport::go(r)) after += "; taking you there";
+        else util::log("missions: could not start the jump to %s", g_ms[size_t(i)].title.c_str());
     }
     g_lastResult = g_ms[size_t(i)].title + ": " + after;
     util::notify("%s: %s", g_ms[size_t(i)].title.c_str(), after.c_str());
@@ -526,6 +547,8 @@ int buildMenu() {
               "state can re-offer (the rest have a start point only).", [replayable] {
             return util::fmt("%d of %zu keys can be replayed", replayable, g_ms.size());
         });
+        m.info("Go to marker", "Whether a replay takes you to the mission afterwards (see Go To The Marker below).",
+               [] { return std::string(g_jumpAfterReplay ? "on" : "off"); });
         m.info("How it works", "A finished mission is held off by the game's own story state: its content is out of the "
               "enabled set and its node's completed bits are set. Replay puts those back with the game's own story "
               "natives, so the game places the marker again and plays the mission itself.",
@@ -537,8 +560,17 @@ int buildMenu() {
             ui::refresh();
             util::notify("%zu story missions loaded", g_ms.size());
         });
-        m.info("Saving", "Replaying changes the story state, and saving keeps it: use Restore first, or keep a save from "
-              "before the replay.", [] { return std::string(); });
+        m.toggle("Go To The Marker", "After a replay, take you to where the mission's marker is, on the ground, instead of "
+                  "leaving you where you stood. The same jump as Jump to Start.",
+                  [] { return g_jumpAfterReplay; }, [](bool on) {
+                      g_jumpAfterReplay = on;
+                      util::Ini ini;
+                      ini.load(configPath());
+                      ini.seti("go_to_marker", on ? 1 : 0);
+                      if (!ini.save(configPath(), "# Kerosene Mission Selector settings\n"))
+                          util::notify("Couldn't save missions.ini");
+                      util::notify(on ? "Replay will take you to the marker" : "Replay will leave you where you are");
+                  });
         m.info("Coverage", "Every title in the table, and how each one is re-offered. Node: its story node (and the hub "
               "that carries its marker). Content: no node in the engine, so its content alone. Marker only: neither, so "
               "there is nothing to re-offer and Jump to Start takes you to where it begins.",
