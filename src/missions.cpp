@@ -107,13 +107,6 @@ bool hasFlags(const std::string& flags, const char* what) {
 // ---- calling the story natives ----------------------------------------------------------------
 // Everything goes through nativeInit / nativePush64 / nativeCall on the UI fiber, which is a script fiber, so these
 // are safe here. A call is skipped and reported when its id is still a candidate (0) or the game hasn't got it.
-uint64_t call1(uint64_t id, uint64_t a) {
-    if (!id || !game::nativeOk(id)) return 0;
-    nativeInit(id);
-    nativePush64(a);
-    const uint64_t* r = nativeCall();
-    return r ? r[0] : 0;
-}
 uint64_t call2(uint64_t id, uint64_t a, uint64_t b) {
     if (!id || !game::nativeOk(id)) return 0;
     nativeInit(id);
@@ -496,15 +489,17 @@ int buildMenu() {
     ui::get(g_root).rebuild = [](ui::Menu& m) {
         std::string why;
         const bool ok = supported(&why);
+        // A mission is replayable when its story state has something to put back: a node, content, or both.
         int replayable = 0;
-        for (const Mission& ms : g_ms) replayable += ms.noEngine ? 0 : 1;
+        for (const Mission& ms : g_ms) replayable += (!ms.noEngine || ms.hasContent) ? 1 : 0;
         m.link("Story Missions", g_titlesMenu, "Rockstar's own missions: pick one and Replay puts its marker back on the map.")
             .val([] { return std::to_string(g_titles.size()); });
         m.info("Ready", ok ? "The story natives this needs are in the running game."
                             : "This build's story natives aren't identified yet, so Replay can't change anything.",
                [ok] { return std::string(ok ? "yes" : "not yet"); });
-        m.info("Table", "Missions in data\\missions_story.txt, and how many the engine can re-offer.", [replayable] {
-            return util::fmt("%d of %zu can be replayed", replayable, g_ms.size());
+        m.info("Table", "Missions in data\\missions_story.txt: every story key the game has, and how many the story "
+              "state can re-offer (the rest have a start point only).", [replayable] {
+            return util::fmt("%d of %zu keys can be replayed", replayable, g_ms.size());
         });
         m.info("How it works", "A finished mission is held off by the game's own story state: its content is out of the "
               "enabled set and its node's completed bits are set. Replay puts those back with the game's own story "
