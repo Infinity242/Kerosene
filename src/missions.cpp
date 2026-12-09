@@ -99,7 +99,6 @@ std::wstring configPath() { return util::dataDir() + L"missions.ini"; }
 //
 // So the jump lands you BESIDE the marker, far enough out that walking in is the ordinary trigger, and near enough
 // that it is a few seconds' walk. 0 = do not move (the reference mod's behaviour). Kept in missions.ini.
-typeof(int()) g_dummyNever;  // (kept out of the way; see g_jumpDistance)
 int g_jumpDistance = 100;     // metres out from the marker; 0 = stay where you are
 bool g_jumpThisRun = false;   // set by a replay, acted on when the run finishes
 Vector3 g_runStart{};         // where that replay's mission begins
