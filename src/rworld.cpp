@@ -221,6 +221,8 @@ int buildMenu() {
             const uint32_t hash = g_entries[i].hash;
             const std::string label = util::fmt("%s  0x%08X", g_entries[i].code.c_str(), g_entries[i].hash);
             const std::string state = g_entries[i].state;
+            // Every entry listed here was read out of the game's own table, so the game certainly has it: the row is
+            // pressable whenever the four natives are there. It is not gated on anything else.
             m.action(label, util::fmt("Code '%s', value 0x%08X. Request asks the game to mount this world state.",
                                       g_entries[i].code.c_str(), g_entries[i].value),
                      [hash] { request(hash); });
@@ -234,6 +236,9 @@ int buildMenu() {
         if (g_entries.empty())
             m.info("Nothing read", "Load a save, then press Read The Table Again: the table only exists once the game "
                   "has a world.", [] { return std::string(); });
+        else
+            m.info("Listed", "%zu states read from the game. Request mounts one; the game decides whether it can be "
+                  "asked for.", [] { return util::fmt("%zu", g_entries.size()); });
         m.info("How it is found", "src/builds/worldstates.h holds one address for this build: the slot the game's own "
               "world-state code reads the table from. Everything else is read through it.",
               [] { return std::string(); });
