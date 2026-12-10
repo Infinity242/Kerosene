@@ -32,13 +32,19 @@ const char* const kBoneName[3] = {"Head", "Neck", "Chest"};
 
 struct Settings {
     bool on = false;
-    bool onlyWhenAiming = true;  // act only while CAM::IS_AIM_CAM_ACTIVE
+    // What has to be held for the bot to act. CAM::IS_AIM_CAM_ACTIVE is NOT this: it is true whenever an aim camera
+    // exists, which is most of the time, so gating on it left the bot permanently on (it did, in game).
+    int aimKey = 2;              // 0 right mouse, 1 pad right trigger, 2 both, 3 always (testing)
     float strength = 0.55f;      // 0.05 - 1: how much of the remaining angle is taken each frame
     float range = 90.0f;         // metres searched for a target
     float maxAngle = 22.0f;      // degrees off the crosshair a target may be
     int bone = 0;                // 0 head, 1 neck, 2 chest
+    bool invertPitch = false;    // if the camera drives the wrong way vertically
     bool drawTarget = true;      // a marker on the ped the bot is on
 };
+
+// Pad buttons (XINPUT_GAMEPAD_*), for the trigger gate.
+constexpr WORD kPadRightShoulder = 0x0200;
 
 Settings S;
 bool g_loaded = false;
@@ -54,7 +60,8 @@ void loadPrefs() {
     util::Ini ini;
     ini.load(util::dataDir() + L"settings.ini");
     S.on = ini.geti("aim_on", S.on ? 1 : 0) != 0;
-    S.onlyWhenAiming = ini.geti("aim_only_aiming", S.onlyWhenAiming ? 1 : 0) != 0;
+    S.aimKey = std::max(0, std::min(3, ini.geti("aim_key", S.aimKey)));
+    S.invertPitch = ini.geti("aim_invert_pitch", S.invertPitch ? 1 : 0) != 0;
     S.strength = std::max(0.05f, std::min(1.f, ini.getf("aim_strength", S.strength)));
     S.range = std::max(5.f, std::min(400.f, ini.getf("aim_range", S.range)));
     S.maxAngle = std::max(1.f, std::min(90.f, ini.getf("aim_max_angle", S.maxAngle)));
@@ -66,7 +73,8 @@ void savePrefs() {
     util::Ini ini;
     ini.load(util::dataDir() + L"settings.ini");
     ini.seti("aim_on", S.on ? 1 : 0);
-    ini.seti("aim_only_aiming", S.onlyWhenAiming ? 1 : 0);
+    ini.seti("aim_key", S.aimKey);
+    ini.seti("aim_invert_pitch", S.invertPitch ? 1 : 0);
     ini.setf("aim_strength", S.strength);
     ini.setf("aim_range", S.range);
     ini.setf("aim_max_angle", S.maxAngle);
@@ -104,6 +112,20 @@ float angleDelta(float a, float b) {
 
 bool called(uint64_t id) { return id && game::nativeOk(id); }
 
+// Is the aim key the player chose being held right now?
+bool aimHeld() {
+    static bool trigger = false;
+    if (S.aimKey == 3) return true;
+    const bool mouse = util::keyDown(VK_RBUTTON) != 0;
+    bool pad = false;
+    util::Pad p{};
+    if (util::padState(&p)) pad = p.rightTrigger > 60 || (p.buttons & kPadRightShoulder) != 0;
+    trigger = pad;
+    if (S.aimKey == 0) return mouse;
+    if (S.aimKey == 1) return trigger;
+    return mouse || trigger;
+}
+
 // Call a void native with three float cells and one flag cell.
 void call4(uint64_t id, float a, float b, float c, uint64_t d) {
     if (!called(id)) return;
@@ -139,8 +161,8 @@ void tick(double now) {
     const Ped me = game::me();
     if (!me.valid()) return;
 
-    // While aiming, unless the setting says always.
-    if (S.onlyWhenAiming && CAM::IS_AIM_CAM_ACTIVE() == FALSE) {
+    // The gate that matters: the aim key has to be held.
+    if (!aimHeld()) {
         g_target = Ped{};
         return;
     }
@@ -183,11 +205,20 @@ void tick(double now) {
     }
 
     // Where the camera is now, and where it would have to be.
+    //
+    // Yaw and pitch come from ONE rotation read, in the order this codebase already trusts: rotation order 2, yaw in
+    // .z and pitch in .x (the same pair game.cpp's worldToScreen uses). GET_GAMEPLAY_CAM_RELATIVE_PITCH is not the
+    // camera's pitch at all -- it is a relative offset -- so comparing it with an absolute target made the pitch axis
+    // nonsense, which is why the bot went sideways and never onto the target.
+    const Vector3 rot = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
+    const float k = game::rotIsDegrees() ? 0.01745329252f : 1.f;
+    const float nowH = rot.z * k;
+    const float nowP = rot.x * k;
+
     const Vector3 at = aimPoint(g_target);
     float wantH = 0.f, wantP = 0.f;
     anglesTo(cam, at, &wantH, &wantP);
-    const float nowH = engine::screen::cameraYaw();
-    const float nowP = CAM::GET_GAMEPLAY_CAM_RELATIVE_PITCH();
+    if (S.invertPitch) wantP = -wantP;
 
     // Take a fraction of the remaining angle: strength 1 is a snap, lower glides on.
     const float h = nowH + angleDelta(nowH, wantH) * S.strength;
@@ -210,9 +241,9 @@ void lab() {
     const Vector3 rot = CAM::GET_GAMEPLAY_CAM_ROT(0);
     const float yaw = engine::screen::cameraYaw();
     const float pitch = CAM::GET_GAMEPLAY_CAM_RELATIVE_PITCH();
-    util::log("aim: cam %.2f %.2f %.2f | yaw %.3f pitch %.3f | rot %.3f %.3f %.3f | aim cam %s",
-              cam.x, cam.y, cam.z, yaw, pitch, rot.x, rot.y, rot.z,
-              CAM::IS_AIM_CAM_ACTIVE() ? "active" : "off");
+    util::log("aim: cam %.2f %.2f %.2f | order2 rot %.3f %.3f %.3f (yaw %.3f pitch %.3f) | yaw(engine) %.3f "
+              "relpitch %.3f | aim key held %s",
+              cam.x, cam.y, cam.z, rot.x, rot.y, rot.z, rot.x, rot.z, yaw, pitch, aimHeld() ? "yes" : "no");
     if (!called(kSetHeadingPitch)) {
         util::log("aim: %016llX (set heading/pitch) is NOT in the game", (unsigned long long)kSetHeadingPitch);
         return;
@@ -240,8 +271,11 @@ int buildMenu() {
               [] { return g_target.valid() ? std::string("on a target") : std::string("no target"); });
         m.toggle("Aimbot", &S.on, "On: the camera follows the nearest ped you are aiming near. Off: nothing is touched.",
                  [] { savePrefs(); });
-        m.toggle("Only While Aiming", &S.onlyWhenAiming,
-                 "Act only while the game's aim camera is active, so walking around is unaffected.", [] { savePrefs(); });
+        m.list("Aim Key", &S.aimKey, {"Right Mouse", "Right Trigger", "Either", "Always (test)"},
+               "What has to be held for the bot to act. Always is for testing only: it then follows a target without "
+               "you aiming.", [] { savePrefs(); });
+        m.toggle("Invert Pitch", &S.invertPitch, "If the camera goes the wrong way up or down, turn this on.",
+                 [] { savePrefs(); });
         m.real("Strength", &S.strength, 0.05f, 1.f, 0.05f, "%.2f",
                "How much of the remaining angle is taken each frame: 1 snaps onto the target, lower glides on.",
                [] { savePrefs(); });
