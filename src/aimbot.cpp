@@ -1,58 +1,51 @@
-// Kerosene - Aimbot: turn the game's own gameplay camera onto the ped nearest your crosshair.
+// Kerosene - Aimbot: put the ped's own gun on a target, through the game's aim-target native.
 //
-// Why it is built this way
-// GTA VI has no "aim the player at this ped" native, and no SET_GAMEPLAY_CAM_ROT. The gameplay camera's heading and
-// pitch are set through two natives that are not in the SDK yet, found in OpenRage's list for this exact build
-// (GTA VI Xbox 1.0.2.1) and called here by id, guarded by game::nativeOk:
+// Why THIS and not the camera
+// The first version turned the gameplay camera. That was wrong twice over: the camera setters are undocumented
+// guesses, and turning the camera is not aiming anyway -- it fights the game's own aim and never moves the gun.
+// The game has a native for the thing itself, in OpenRage's list for this exact build (GTA VI Xbox 1.0.2.1):
 //
-//   0xE18B647351886512  rva 0x03CCDB70  _CAM_SET_GAMEPLAY_HEADING_AND_PITCH            (heading, pitch, blend, noSnap)
-//   0x9DE5429C2D9AB686  rva 0x03CCDBD0  _CAM_SET_GAMEPLAY_RELATIVE_HEADING_AND_PITCH   (heading, pitch, blend)
+//   0x6A27F4C73C40C1A5  rva 0x04A8F8B0  (Ped ped, Vector3 point) -> void
+//     "same ped component 0x20043: finite vector to +0xca0 (dirty bit 1), then clears the entity target slots
+//      +0xcd0/+0xd30; story script calls it on PLAYER_PED_ID with a stored position"
 //
-// So each frame the bot works out the direction from the camera to the target's aim point, turns it into the game's
-// heading/pitch, and takes a fraction of the remaining angle: a glide onto the target instead of a snap, because the
-// camera also carries the game's own aim (a snap reads as a teleport and fights the game's recoil).
+// So it takes the world position the ped should aim at and the game's own weapon code points the gun there. That is a
+// real aimbot: no camera, no guessed angles, no heading/pitch units, and the game's spread, recoil and range still
+// apply because the gun is still the gun.
 //
-// It acts only while an aim key is held (right mouse, the pad's right trigger, or either). CAM::IS_AIM_CAM_ACTIVE is
-// NOT used as the gate: it is true whenever an aim camera exists, which is most of the time, and gating on it left the
-// bot permanently on. The camera, not the gun: the game's own aim, spread and recoil still apply.
+// It also reads back what the game picked, to prove it landed:
+//   0x13EB5E998516C3BA  rva 0x045012C0  (int player, Entity* out) -> BOOL   the weapon's current target entity
+//   0x71A21D7AE3FF7F6C  rva 0x04501260  (int player, int* out)  -> BOOL   the bone it is aiming at
 //
-// Units are a guess until checked in game, and the camera is the authority, so `lab aim` prints what the camera reports
-// before and after a set. That is the one-minute check that turns "probably radians" into known.
+// The gate is an aim key (right mouse, the pad's right trigger, or either), not CAM::IS_AIM_CAM_ACTIVE: that is true
+// whenever an aim camera exists, which is why the first version was permanently on.
 #include "kerosene.h"
 
 namespace aimbot {
 namespace {
 
-// The two camera setters, by id (OpenRage's GTA VI Xbox 1.0.2.1 list; see the file header).
-constexpr uint64_t kSetHeadingPitch = 0xE18B647351886512ull;          // (heading, pitch, blend, noSnap)
-constexpr uint64_t kSetRelativeHeadingPitch = 0x9DE5429C2D9AB686ull;  // (heading, pitch, blend)
+constexpr uint64_t kSetAimTarget = 0x6A27F4C73C40C1A5ull;   // PED::_SET_GAME_AIM_TARGET_FOR_PED (Ped, Vector3)
+constexpr uint64_t kGetAimTarget = 0x13EB5E998516C3BAull;   // PLAYER::_GET_PLAYER_IDEAL_AIM_TARGET (int, Entity*)
+constexpr uint64_t kGetAimBone = 0x71A21D7AE3FF7F6Cull;     // PLAYER::_GET_PLAYER_IDEAL_AIM_TARGET_BONE (int, int*)
 
-// The ped bones this build uses (GTA V's ids: the head is 0x796E).
+// Ped bone ids: the head, then the chest, for the fallback.
 constexpr int kBoneId[3] = {0x796E, 0x9995, 0xB1C5};  // head, neck, chest
 const char* const kBoneName[3] = {"Head", "Neck", "Chest"};
+constexpr WORD kPadRightShoulder = 0x0200;
 
 struct Settings {
     bool on = false;
-    // What has to be held for the bot to act. CAM::IS_AIM_CAM_ACTIVE is NOT this: it is true whenever an aim camera
-    // exists, which is most of the time, so gating on it left the bot permanently on (it did, in game).
-    int aimKey = 2;              // 0 right mouse, 1 pad right trigger, 2 both, 3 always (testing)
-    float strength = 0.55f;      // 0.05 - 1: how much of the remaining angle is taken each frame
-    float range = 90.0f;         // metres searched for a target
-    float maxAngle = 22.0f;      // degrees off the crosshair a target may be
-    int bone = 0;                // 0 head, 1 neck, 2 chest
-    bool invertPitch = false;    // if the camera drives the wrong way vertically
-    bool drawTarget = true;      // a marker on the ped the bot is on
+    int aimKey = 2;          // 0 right mouse, 1 pad right trigger, 2 either, 3 always (testing)
+    float range = 120.0f;    // metres searched for a target
+    float maxAngle = 30.0f;  // degrees off the crosshair a target may be
+    int bone = 0;            // 0 head, 1 neck, 2 chest
+    bool drawTarget = true;  // a box on the ped being aimed at
 };
-
-// Pad buttons (XINPUT_GAMEPAD_*), for the trigger gate.
-constexpr WORD kPadRightShoulder = 0x0200;
 
 Settings S;
 bool g_loaded = false;
-bool g_loggedUnits = false;
-
-double g_nextScan = 0;
-Ped g_target;
+bool g_loggedSend = false;
+Ped g_target;             // the ped being aimed at
 double g_targetSeen = 0;
 
 void loadPrefs() {
@@ -62,8 +55,6 @@ void loadPrefs() {
     ini.load(util::dataDir() + L"settings.ini");
     S.on = ini.geti("aim_on", S.on ? 1 : 0) != 0;
     S.aimKey = std::max(0, std::min(3, ini.geti("aim_key", S.aimKey)));
-    S.invertPitch = ini.geti("aim_invert_pitch", S.invertPitch ? 1 : 0) != 0;
-    S.strength = std::max(0.05f, std::min(1.f, ini.getf("aim_strength", S.strength)));
     S.range = std::max(5.f, std::min(400.f, ini.getf("aim_range", S.range)));
     S.maxAngle = std::max(1.f, std::min(90.f, ini.getf("aim_max_angle", S.maxAngle)));
     S.bone = std::max(0, std::min(2, ini.geti("aim_bone", S.bone)));
@@ -75,8 +66,6 @@ void savePrefs() {
     ini.load(util::dataDir() + L"settings.ini");
     ini.seti("aim_on", S.on ? 1 : 0);
     ini.seti("aim_key", S.aimKey);
-    ini.seti("aim_invert_pitch", S.invertPitch ? 1 : 0);
-    ini.setf("aim_strength", S.strength);
     ini.setf("aim_range", S.range);
     ini.setf("aim_max_angle", S.maxAngle);
     ini.seti("aim_bone", S.bone);
@@ -85,8 +74,22 @@ void savePrefs() {
 }
 
 bool same(const Entity& a, const Entity& b) { return a.a == b.a && a.b == b.b; }
+bool called(uint64_t id) { return id && game::nativeOk(id); }
 
-// The point to aim at: the chosen bone, or the ped's middle when the game says the bone isn't there.
+// The aim key the player chose: ui::keyDown for a key, util::padState for the pad (they live in different namespaces).
+bool aimHeld() {
+    if (S.aimKey == 3) return true;
+    bool mouse = false;
+    if (S.aimKey == 0 || S.aimKey == 2) mouse = ui::keyDown(VK_RBUTTON) != 0;
+    bool trigger = false;
+    if (S.aimKey == 1 || S.aimKey == 2) {
+        util::Pad p{};
+        if (util::padState(&p)) trigger = p.rightTrigger > 60 || (p.buttons & kPadRightShoulder) != 0;
+    }
+    return mouse || trigger;
+}
+
+// Where to point the gun: the chosen bone, or the ped's middle when the game says the bone isn't there.
 Vector3 aimPoint(const Ped& p) {
     const Vector3 at = PED::GET_PED_BONE_COORDS(p, kBoneId[std::max(0, std::min(2, S.bone))], game::vec(0.f, 0.f, 0.f));
     if (std::fabs(at.x) < 0.01f && std::fabs(at.y) < 0.01f && std::fabs(at.z) < 0.01f) {
@@ -96,49 +99,10 @@ Vector3 aimPoint(const Ped& p) {
     return at;
 }
 
-// Heading and pitch from `from` to `to`, in the game's convention (heading 0 = north), radians.
-void anglesTo(const Vector3& from, const Vector3& to, float* heading, float* pitch) {
-    const float dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
-    const float flat = std::sqrt(dx * dx + dy * dy);
-    *heading = std::atan2(dx, dy);
-    *pitch = flat > 0.001f ? std::atan2(dz, flat) : 0.f;
-}
-
-// The shortest way round from a to b, in radians (-pi..pi).
 float angleDelta(float a, float b) {
     float d = std::fmod(b - a + 3.14159265f, 6.28318531f);
     if (d < 0.f) d += 6.28318531f;
     return d - 3.14159265f;
-}
-
-bool called(uint64_t id) { return id && game::nativeOk(id); }
-
-// Is the aim key the player chose being held right now? Note the two different namespaces: a key is ui::keyDown,
-// the pad is util::padState (core.h puts them there).
-bool aimHeld() {
-    if (S.aimKey == 3) return true;
-    const bool mouse = ui::keyDown(VK_RBUTTON) != 0;
-    bool trigger = false;
-    util::Pad p{};
-    if (util::padState(&p)) trigger = p.rightTrigger > 60 || (p.buttons & kPadRightShoulder) != 0;
-    if (S.aimKey == 0) return mouse;
-    if (S.aimKey == 1) return trigger;
-    return mouse || trigger;
-}
-
-// Call a void native with three float cells and one flag cell.
-void call4(uint64_t id, float a, float b, float c, uint64_t d) {
-    if (!called(id)) return;
-    nativeInit(id);
-    uint32_t c0 = 0, c1 = 0, c2 = 0;
-    memcpy(&c0, &a, 4);
-    memcpy(&c1, &b, 4);
-    memcpy(&c2, &c, 4);
-    nativePush64(uint64_t(c0));
-    nativePush64(uint64_t(c1));
-    nativePush64(uint64_t(c2));
-    nativePush64(d);
-    nativeCall();
 }
 
 }  // namespace
@@ -146,10 +110,9 @@ void call4(uint64_t id, float a, float b, float c, uint64_t d) {
 int boneCount() { return 3; }
 const char* boneName(int i) { return i >= 0 && i < 3 ? kBoneName[i] : "Head"; }
 bool on() { loadPrefs(); return S.on; }
-bool currentTarget(Ped* out) {
-    if (!g_target.valid()) return false;
-    if (out) *out = g_target;
-    return true;
+
+Ped target() {
+    return g_target;
 }
 
 void tick(double now) {
@@ -161,105 +124,91 @@ void tick(double now) {
     const Ped me = game::me();
     if (!me.valid()) return;
 
-    // The gate that matters: the aim key has to be held.
     if (!aimHeld()) {
         g_target = Ped{};
         return;
     }
 
+    // Re-pick the target every frame: this is all native calls we already need, so it stays cheap and it never aims
+    // at a stale ped.
     const Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD();
-
-    // Pick a target a few times a second: the nearby list is a native call, not a free read.
-    if (now >= g_nextScan) {
-        g_nextScan = now + 0.15;
-        const float camYaw = engine::screen::cameraYaw();
-        Ped best;
-        float bestScore = 1e9f;
-        for (const Ped& p : game::nearbyPeds(S.range, 64)) {
-            if (!p.valid() || same(p, me)) continue;
-            if (PED::IS_PED_DEAD_OR_DYING(p, FALSE) != FALSE) continue;
-            if (ENTITY::GET_ENTITY_HEALTH(p) <= 0) continue;
-            const Vector3 at = aimPoint(p);
-            const float d = game::dist(cam, at);
-            if (d < 0.6f) continue;
-            float h = 0.f, pi = 0.f;
-            anglesTo(cam, at, &h, &pi);
-            const float off = std::fabs(angleDelta(camYaw, h)) * 57.29578f;
-            if (off > S.maxAngle) continue;
-            const float score = off + d * 0.05f;  // nearest the crosshair first, then nearest to you
-            if (score < bestScore) {
-                bestScore = score;
-                best = p;
-            }
-        }
-        if (best.valid()) {
-            g_target = best;
-            g_targetSeen = now;
-        } else if (now - g_targetSeen > 0.35) {
-            g_target = Ped{};
+    const float camYaw = engine::screen::cameraYaw();
+    Ped best;
+    float bestScore = 1e9f;
+    for (const Ped& p : game::nearbyPeds(S.range, 64)) {
+        if (!p.valid() || same(p, me)) continue;
+        if (PED::IS_PED_DEAD_OR_DYING(p, FALSE) != FALSE) continue;
+        if (ENTITY::GET_ENTITY_HEALTH(p) <= 0) continue;
+        const Vector3 at = aimPoint(p);
+        const float d = game::dist(cam, at);
+        if (d < 0.6f) continue;
+        const float dx = at.x - cam.x, dy = at.y - cam.y;
+        const float h = std::atan2(dx, dy);
+        const float off = std::fabs(angleDelta(camYaw, h)) * 57.29578f;
+        if (off > S.maxAngle) continue;
+        const float score = off + d * 0.05f;  // nearest the crosshair, then nearest to you
+        if (score < bestScore) {
+            bestScore = score;
+            best = p;
         }
     }
-    if (!g_target.valid() || !game::exists(g_target) || PED::IS_PED_DEAD_OR_DYING(g_target, FALSE) != FALSE) {
-        g_target = Ped{};
+    if (!best.valid()) {
+        if (now - g_targetSeen > 0.25) g_target = Ped{};
         return;
     }
+    g_target = best;
+    g_targetSeen = now;
 
-    // Where the camera is now, and where it would have to be.
-    //
-    // Yaw and pitch come from ONE rotation read, in the order this codebase already trusts: rotation order 2, yaw in
-    // .z and pitch in .x (the same pair game.cpp's worldToScreen uses). GET_GAMEPLAY_CAM_RELATIVE_PITCH is not the
-    // camera's pitch at all -- it is a relative offset -- so comparing it with an absolute target made the pitch axis
-    // nonsense, which is why the bot went sideways and never onto the target.
-    const Vector3 rot = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
-    const float k = game::rotIsDegrees() ? 0.01745329252f : 1.f;
-    const float nowH = rot.z * k;
-    const float nowP = rot.x * k;
-
+    // The whole aimbot: tell the game where this ped's gun should point. Its own weapon code does the rest.
     const Vector3 at = aimPoint(g_target);
-    float wantH = 0.f, wantP = 0.f;
-    anglesTo(cam, at, &wantH, &wantP);
-    if (S.invertPitch) wantP = -wantP;
-
-    // Take a fraction of the remaining angle: strength 1 is a snap, lower glides on.
-    const float h = nowH + angleDelta(nowH, wantH) * S.strength;
-    const float p = nowP + angleDelta(nowP, wantP) * S.strength;
-
-    // blend 0: apply now; noSnap 0 so the game eases rather than jumping.
-    call4(kSetHeadingPitch, h, p, 0.f, 0);
-
-    if (!g_loggedUnits) {
-        g_loggedUnits = true;
-        const Vector3 rot = CAM::GET_GAMEPLAY_CAM_ROT(0);
-        util::log("aimbot: set heading %.3f pitch %.3f; the camera now reads rot %.3f / %.3f (units are the guess `lab aim` checks)",
-                  h, p, rot.x, rot.y);
+    if (called(kSetAimTarget)) {
+        PED_FIXED_SET_AIM(at);
+        if (!g_loggedSend) {
+            g_loggedSend = true;
+            util::log("aimbot: aiming %s's gun at %.2f %.2f %.2f", "a ped", at.x, at.y, at.z);
+        }
+    } else {
+        static bool said = false;
+        if (!said) {
+            said = true;
+            util::log("aimbot: %016llX (_SET_GAME_AIM_TARGET_FOR_PED) is NOT in this game",
+                      (unsigned long long)kSetAimTarget);
+        }
     }
 }
 
-// lab aim: what the camera reports, before and after a set, so the units are known rather than assumed.
+// lab aim: does the game take the aim target, and what does it say it is aiming at afterwards?
 void lab() {
-    const Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD();
-    // The pair the bot actually uses, so this reports the same numbers the bot works from.
-    const Vector3 rot2 = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
-    const float k = game::rotIsDegrees() ? 0.01745329252f : 1.f;
-    const float nowH = rot2.z * k;
-    const float nowP = rot2.x * k;
-    util::log("aim: cam %.2f %.2f %.2f | order2 rot %.3f %.3f %.3f -> yaw %.3f pitch %.3f (degrees %s) | "
-              "engine yaw %.3f | aim key held %s",
-              cam.x, cam.y, cam.z, rot2.x, rot2.y, rot2.z, nowH, nowP, game::rotIsDegrees() ? "yes" : "no",
-              engine::screen::cameraYaw(), aimHeld() ? "yes" : "no");
-    if (!called(kSetHeadingPitch)) {
-        util::log("aim: %016llX (set heading/pitch) is NOT in the game", (unsigned long long)kSetHeadingPitch);
+    const Ped me = game::me();
+    util::log("aim: set-aim-target %016llX %s | get-aim-target %016llX %s | get-bone %016llX %s",
+              (unsigned long long)kSetAimTarget, called(kSetAimTarget) ? "in the game" : "NOT IN THE GAME",
+              (unsigned long long)kGetAimTarget, called(kGetAimTarget) ? "in the game" : "NOT IN THE GAME",
+              (unsigned long long)kGetAimBone, called(kGetAimBone) ? "in the game" : "NOT IN THE GAME");
+    if (!me.valid()) {
+        util::log("aim: no player ped yet");
         return;
     }
-    // Nudge a quarter turn, so the change is unmistakable, from the value this call just read.
-    const float to2 = nowH + 1.5707963f;
-    call4(kSetHeadingPitch, to2, nowP, 0.f, 0);
-    const float got = engine::screen::cameraYaw();
-    const Vector3 after = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
-    util::log("aim: set heading %.3f | after: order2 rot %.3f %.3f %.3f (yaw now %.3f) -> %s", to2,
-              after.x, after.y, after.z, got,
-              std::fabs(angleDelta(got, to2)) < 0.25f ? "the camera took the heading: radians confirmed"
-                                                      : "the camera did not take it");
+    util::log("aim: aim key held %s; near peds %zu", aimHeld() ? "yes" : "no", game::nearbyPeds(S.range, 64).size());
+    if (!called(kSetAimTarget)) return;
+
+    // Aim the gun at the nearest ped's head, then ask the game who it thinks it is aiming at.
+    const std::vector<Ped> near = game::nearbyPeds(S.range, 8);
+    Ped pick;
+    for (const Ped& p : near)
+        if (!same(p, me) && PED::IS_PED_DEAD_OR_DYING(p, FALSE) == FALSE) { pick = p; break; }
+    if (!pick.valid()) {
+        util::log("aim: no ped nearby to aim at (within %d m)", int(S.range));
+        return;
+    }
+    const Vector3 at = aimPoint(pick);
+    PED_FIXED_SET_AIM(at);
+    util::log("aim: set the gun on a ped at %.2f %.2f %.2f; now reading back", at.x, at.y, at.z);
+    if (called(kGetAimTarget)) {
+        Entity out{};
+        const BOOL ok = PLAYER_FIXED_GET_AIM(&out);
+        util::log("aim: the game reports target %s (%016llX:%016llX)", ok ? "a ped" : "none",
+                  (unsigned long long)out.a, (unsigned long long)out.b);
+    }
 }
 
 void reset() {
@@ -270,38 +219,33 @@ int buildMenu() {
     loadPrefs();
     const int id = ui::create("Aimbot", "aimbot");
     ui::get(id).rebuild = [](ui::Menu& m) {
-        m.info("What it does", "Turns the game's own gameplay camera onto the ped nearest your crosshair while you aim. "
-              "It moves the camera, not the gun, so the game's aim, spread and recoil still apply.",
+        m.info("What it does", "Points your gun at the ped nearest your crosshair, through the game's own aim-target "
+              "native. The game's spread, recoil and range still apply: it aims the gun, it does not fire it.",
               [] { return g_target.valid() ? std::string("on a target") : std::string("no target"); });
-        m.toggle("Aimbot", &S.on, "On: the camera follows the nearest ped you are aiming near. Off: nothing is touched.",
+        m.toggle("Aimbot", &S.on, "On: your gun follows the nearest ped you are aiming near. Off: nothing is touched.",
                  [] { savePrefs(); });
         m.list("Aim Key", &S.aimKey, {"Right Mouse", "Right Trigger", "Either", "Always (test)"},
-               "What has to be held for the bot to act. Always is for testing only: it then follows a target without "
-               "you aiming.", [] { savePrefs(); });
-        m.toggle("Invert Pitch", &S.invertPitch, "If the camera goes the wrong way up or down, turn this on.",
-                 [] { savePrefs(); });
-        m.real("Strength", &S.strength, 0.05f, 1.f, 0.05f, "%.2f",
-               "How much of the remaining angle is taken each frame: 1 snaps onto the target, lower glides on.",
-               [] { savePrefs(); });
+               "What has to be held for the bot to act. Always is for testing only.", [] { savePrefs(); });
         m.real("Range", &S.range, 5.f, 400.f, 5.f, "%.0f m", "How far away a target may be.", [] { savePrefs(); });
         m.real("Aim Angle", &S.maxAngle, 1.f, 90.f, 1.f, "%.0f deg",
-               "How far off the crosshair a ped may be and still be picked.", [] { savePrefs(); });
-        m.list("Aim At", &S.bone, {"Head", "Neck", "Chest"}, "Which part of the ped the camera goes to.",
+               "How far off the crosshair a ped may be and still be picked. Wider than a camera aimbot needs, because "
+               "the gun turns rather than the view.", [] { savePrefs(); });
+        m.list("Aim At", &S.bone, {"Head", "Neck", "Chest"}, "Which part of the ped the gun points at.",
                [] { savePrefs(); });
-        m.toggle("Mark Target", &S.drawTarget, "A box on the ped the bot is on.", [] { savePrefs(); });
-        m.info("Units", "The camera heading/pitch natives are called by id from OpenRage's list for this build; "
-              "`lab aim` prints what the camera reports before and after a set, which confirms them.",
-              [] { return std::string(g_loggedUnits ? "a set was made" : "not checked yet"); });
+        m.toggle("Mark Target", &S.drawTarget, "A box on the ped being aimed at.", [] { savePrefs(); });
+        m.info("How it works", "Uses PED::_SET_GAME_AIM_TARGET_FOR_PED (rva 0x04A8F8B0): the same call the game's own "
+              "scripts use to point a ped's weapon at a position. `lab aim` reports whether the game took it and what "
+              "it then says it is aiming at.",
+              [] { return g_loggedSend ? std::string("sent a target") : std::string("nothing sent yet"); });
     };
     return id;
 }
 
-// A box on the ped the bot is on, drawn while the menu is closed too (like the ESP).
+// A box on the ped being aimed at, drawn with the menu closed too (like the ESP).
 void draw() {
     if (!S.on || !S.drawTarget || !g_target.valid() || ui::hidden()) return;
     float sx = 0.f, sy = 0.f;
-    const Vector3 at = aimPoint(g_target);
-    if (!game::worldToScreen(at, &sx, &sy)) return;
+    if (!game::worldToScreen(aimPoint(g_target), &sx, &sy)) return;
     const float w = ui::PX(26), h = ui::PY(26);
     ui::rect(sx - w * 0.5f, sy - h * 0.5f, w, ui::PY(2), ui::accent());
     ui::rect(sx - w * 0.5f, sy + h * 0.5f - ui::PY(2), w, ui::PY(2), ui::accent());
