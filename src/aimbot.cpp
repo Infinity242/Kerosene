@@ -105,14 +105,32 @@ float angleDelta(float a, float b) {
     return d - 3.14159265f;
 }
 
+// Tell the game where this ped's weapon should point. The ped is two cells, the vector two: vh::invoke packs both.
+bool setAimTarget(const Ped& p, Vector3 at) {
+    if (!called(kSetAimTarget)) return false;
+    vh::invoke<void>(kSetAimTarget, p, at);
+    return true;
+}
+
+// What the game says the player's weapon is aimed at right now (0x0:0:0 when nothing).
+bool getAimTarget(Ped* out) {
+    if (!called(kGetAimTarget)) return false;
+    Entity targetOut{};
+    const BOOL ok = vh::invoke<BOOL>(kGetAimTarget, game::player(), &targetOut);
+    if (out) *out = targetOut;
+    return ok != FALSE;
+}
+
 }  // namespace
 
 int boneCount() { return 3; }
 const char* boneName(int i) { return i >= 0 && i < 3 ? kBoneName[i] : "Head"; }
 bool on() { loadPrefs(); return S.on; }
 
-Ped target() {
-    return g_target;
+bool currentTarget(Ped* out) {
+    if (!g_target.valid()) return false;
+    if (out) *out = g_target;
+    return true;
 }
 
 void tick(double now) {
@@ -159,13 +177,12 @@ void tick(double now) {
     g_target = best;
     g_targetSeen = now;
 
-    // The whole aimbot: tell the game where this ped's gun should point. Its own weapon code does the rest.
+    // The whole aimbot: tell the game where YOUR gun should point. Its own weapon code does the rest.
     const Vector3 at = aimPoint(g_target);
-    if (called(kSetAimTarget)) {
-        PED_FIXED_SET_AIM(at);
+    if (setAimTarget(me, at)) {
         if (!g_loggedSend) {
             g_loggedSend = true;
-            util::log("aimbot: aiming %s's gun at %.2f %.2f %.2f", "a ped", at.x, at.y, at.z);
+            util::log("aimbot: gun pointed at %.2f %.2f %.2f", at.x, at.y, at.z);
         }
     } else {
         static bool said = false;
@@ -201,14 +218,15 @@ void lab() {
         return;
     }
     const Vector3 at = aimPoint(pick);
-    PED_FIXED_SET_AIM(at);
+    if (!setAimTarget(me, at)) return;
     util::log("aim: set the gun on a ped at %.2f %.2f %.2f; now reading back", at.x, at.y, at.z);
-    if (called(kGetAimTarget)) {
-        Entity out{};
-        const BOOL ok = PLAYER_FIXED_GET_AIM(&out);
-        util::log("aim: the game reports target %s (%016llX:%016llX)", ok ? "a ped" : "none",
-                  (unsigned long long)out.a, (unsigned long long)out.b);
-    }
+    Ped back{};
+    if (getAimTarget(&back))
+        util::log("aim: the game reports a target (%016llX:%016llX), %s the ped we set",
+                  (unsigned long long)back.a, (unsigned long long)back.b,
+                  same(back, pick) ? "which is" : "which is NOT");
+    else
+        util::log("aim: the game reports no target (the native may need the ped to be aiming first)");
 }
 
 void reset() {
