@@ -17,6 +17,7 @@ void buildMenus() {
     const int wardrobeM = wardrobe::buildMenu();
     const int animsM = anims::buildMenu();
     const int npcM = npc::buildMenu();
+    const int aimM = aimbot::buildMenu();
     const int guardsM = bodyguards::buildMenu();
     const int creator = freecam::buildMenu();
     const int locs = locations::buildMenu();
@@ -41,6 +42,7 @@ void buildMenus() {
         .link("Animations", animsM, "Every scenario animation in the game (dance, smoke, sit, lean, phone, workout...), on you or nearby peds.")
         .link("Peds", pedM, "Spawn any ped beside you, or become one. Story, police, gangs, animals and the rest.")
         .link("NPC Inspector", npcM, "Director mode: scan, select, marker, and command nearby peds.")
+        .link("Aimbot", aimM, "Turns the game's own camera onto the ped nearest your crosshair while you aim.")
         .link("Bodyguards", guardsM, "Armed guards that follow you, ride with you and fight anyone who comes for you.")
         .link("Creator & Freecam", creator, "Ghost Observer, detached freecam, saved locations.")
         .link("Locations", locs, "Teleport to 1,400+ named places: search, nearest, by region or category, interiors.")
@@ -119,6 +121,7 @@ void uiMain() {
             peds::tick();
             game::transformTick(now);
             npc::tick(now);
+            aimbot::tick(now);
             bodyguards::tick(now);
             world::tick(now);
             missions::tick(now);
@@ -129,6 +132,7 @@ void uiMain() {
             selftest::tick(now);
             lab::tick(now);
             npc::drawHud();
+            aimbot::draw();
             freecam::drawHud();
             noclip::drawHud();
             visuals::draw();

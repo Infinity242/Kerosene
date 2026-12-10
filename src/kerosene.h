@@ -201,6 +201,19 @@ bool outfitVariant(uint64_t key, int dir, uint64_t* out, std::string* outName);
 std::string nameOf(uint64_t key);  // model name if it's in the lists, else "0x..."
 }  // namespace peds
 namespace npc       { int buildMenu(); void tick(double now); void drawHud(); void reset(); }
+// Aimbot (aimbot.cpp): glide the game's own gameplay camera onto the ped nearest the crosshair while aiming. It moves
+// the camera, not the gun, so the game's aim, spread and recoil still apply.
+namespace aimbot {
+int buildMenu();
+void tick(double now);      // every frame: pick a target, then take a step towards it
+void draw();                // the marker on the target (drawn while the menu is closed, like the ESP)
+void lab();                 // lab aim: report the camera's yaw/pitch before and after a set (the units check)
+void reset();
+int boneCount();
+const char* boneName(int i);
+bool on();
+bool currentTarget(Ped* out);
+}
 // Weather (weather.cpp, 0.9.2): forced now and persistent; Keep also stops the game's weather update.
 namespace weather   { void addItems(int menu); void apply(int i); bool applyName(const std::string& name); void logState(const char* tag); void snowLab(float v); void snowLevelLab(float v); void dumpTypes();
                       void backToNormal(); void reset(); void tick(double now); }

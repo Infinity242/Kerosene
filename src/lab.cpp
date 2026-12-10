@@ -929,6 +929,10 @@ void run(const std::vector<std::string>& lines) {
                 WAIT(0);
                 util::log("lab: money after SET %d: me %d base %d", v, int(PED::GET_PED_MONEY(me)), int(PED::GET_PED_MONEY(base)));
             }
+        } else if (cmd == "aim") {
+            // aim: what the gameplay camera reports, before and after a heading set. This is what turns "the camera
+            // takes radians" from a guess into a fact (aimbot.cpp).
+            aimbot::lab();
         } else if (cmd == "fp") {
             // fp [on|off|catch]: First Person state, the camera component's view-mode fields and flags (firstperson.cpp)
             firstperson::lab(arg(1));
