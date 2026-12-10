@@ -12,8 +12,9 @@
 // heading/pitch, and takes a fraction of the remaining angle: a glide onto the target instead of a snap, because the
 // camera also carries the game's own aim (a snap reads as a teleport and fights the game's recoil).
 //
-// It acts while the game's aim camera is active (CAM::IS_AIM_CAM_ACTIVE), which is what "only while aiming" means,
-// so walking around is never affected. The camera, not the gun: the game's own aim, spread and recoil still apply.
+// It acts only while an aim key is held (right mouse, the pad's right trigger, or either). CAM::IS_AIM_CAM_ACTIVE is
+// NOT used as the gate: it is true whenever an aim camera exists, which is most of the time, and gating on it left the
+// bot permanently on. The camera, not the gun: the game's own aim, spread and recoil still apply.
 //
 // Units are a guess until checked in game, and the camera is the authority, so `lab aim` prints what the camera reports
 // before and after a set. That is the one-minute check that turns "probably radians" into known.
@@ -112,15 +113,14 @@ float angleDelta(float a, float b) {
 
 bool called(uint64_t id) { return id && game::nativeOk(id); }
 
-// Is the aim key the player chose being held right now?
+// Is the aim key the player chose being held right now? Note the two different namespaces: a key is ui::keyDown,
+// the pad is util::padState (core.h puts them there).
 bool aimHeld() {
-    static bool trigger = false;
     if (S.aimKey == 3) return true;
-    const bool mouse = util::keyDown(VK_RBUTTON) != 0;
-    bool pad = false;
+    const bool mouse = ui::keyDown(VK_RBUTTON) != 0;
+    bool trigger = false;
     util::Pad p{};
-    if (util::padState(&p)) pad = p.rightTrigger > 60 || (p.buttons & kPadRightShoulder) != 0;
-    trigger = pad;
+    if (util::padState(&p)) trigger = p.rightTrigger > 60 || (p.buttons & kPadRightShoulder) != 0;
     if (S.aimKey == 0) return mouse;
     if (S.aimKey == 1) return trigger;
     return mouse || trigger;
@@ -238,24 +238,28 @@ void tick(double now) {
 // lab aim: what the camera reports, before and after a set, so the units are known rather than assumed.
 void lab() {
     const Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD();
-    const Vector3 rot = CAM::GET_GAMEPLAY_CAM_ROT(0);
-    const float yaw = engine::screen::cameraYaw();
-    const float pitch = CAM::GET_GAMEPLAY_CAM_RELATIVE_PITCH();
-    util::log("aim: cam %.2f %.2f %.2f | order2 rot %.3f %.3f %.3f (yaw %.3f pitch %.3f) | yaw(engine) %.3f "
-              "relpitch %.3f | aim key held %s",
-              cam.x, cam.y, cam.z, rot.x, rot.y, rot.z, rot.x, rot.z, yaw, pitch, aimHeld() ? "yes" : "no");
+    // The pair the bot actually uses, so this reports the same numbers the bot works from.
+    const Vector3 rot2 = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
+    const float k = game::rotIsDegrees() ? 0.01745329252f : 1.f;
+    const float nowH = rot2.z * k;
+    const float nowP = rot2.x * k;
+    util::log("aim: cam %.2f %.2f %.2f | order2 rot %.3f %.3f %.3f -> yaw %.3f pitch %.3f (degrees %s) | "
+              "engine yaw %.3f | aim key held %s",
+              cam.x, cam.y, cam.z, rot2.x, rot2.y, rot2.z, nowH, nowP, game::rotIsDegrees() ? "yes" : "no",
+              engine::screen::cameraYaw(), aimHeld() ? "yes" : "no");
     if (!called(kSetHeadingPitch)) {
         util::log("aim: %016llX (set heading/pitch) is NOT in the game", (unsigned long long)kSetHeadingPitch);
         return;
     }
-    // Nudge a quarter turn, so the change is unmistakable.
-    const float to = yaw + 1.5707963f;
-    call4(kSetHeadingPitch, to, pitch, 0.f, 0);
-    const Vector3 after = CAM::GET_GAMEPLAY_CAM_ROT(0);
+    // Nudge a quarter turn, so the change is unmistakable, from the value this call just read.
+    const float to2 = nowH + 1.5707963f;
+    call4(kSetHeadingPitch, to2, nowP, 0.f, 0);
     const float got = engine::screen::cameraYaw();
-    util::log("aim: set heading %.3f | after: yaw %.3f rot %.3f %.3f %.3f -> %s", to, got, after.x, after.y, after.z,
-              std::fabs(angleDelta(got, to)) < 0.2f ? "the camera moved: units are radians"
-                                                    : "the camera did not take it");
+    const Vector3 after = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
+    util::log("aim: set heading %.3f | after: order2 rot %.3f %.3f %.3f (yaw now %.3f) -> %s", to2,
+              after.x, after.y, after.z, got,
+              std::fabs(angleDelta(got, to2)) < 0.25f ? "the camera took the heading: radians confirmed"
+                                                      : "the camera did not take it");
 }
 
 void reset() {
