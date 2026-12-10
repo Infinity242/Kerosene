@@ -209,9 +209,10 @@ void lab() {
     if (!called(kSetAimTarget)) return;
 
     // Aim the gun at the nearest ped's head, then ask the game who it thinks it is aiming at.
-    const std::vector<Ped> near = game::nearbyPeds(S.range, 8);
+    // (Not called `near`: <windows.h> defines that as a macro, and it rewrote the declaration.)
+    const std::vector<Ped> around = game::nearbyPeds(S.range, 8);
     Ped pick;
-    for (const Ped& p : near)
+    for (const Ped& p : around)
         if (!same(p, me) && PED::IS_PED_DEAD_OR_DYING(p, FALSE) == FALSE) { pick = p; break; }
     if (!pick.valid()) {
         util::log("aim: no ped nearby to aim at (within %d m)", int(S.range));
